@@ -120,11 +120,17 @@ All use cosine distance. **There is no collection named `code` or `work`, and no
 > collections are still MiniLM 384d. A collection's vector name and dimension must match the model
 > that wrote it, or writes are rejected.
 
-### Orphaned collections — do not use, do not delete without a decision
+### Orphaned MiniLM collections — deleted 2026-08-18
 
-`code-work` (688,842 pts) and `code-public` (68,283 pts) are the pre-migration MiniLM 384d indexes.
-Nothing writes to them and no MCP server reads them. They are stale but retained; treat them as
-read-only historical artifacts. Confirm with the user before removing.
+`code-work` (688,842 pts) and `code-public` (68,283 pts) were the pre-migration MiniLM 384d indexes,
+kept as a rollback net after the 2026-06-19 jina migration. They held **1.9 GB — 65% of the store**.
+Nothing wrote to them and no MCP server read them, and the migration note's own disposal condition
+("drop after living with jina") had been met for two months. Dropped 2026-08-18; storage went
+2.9 GB → 1017 MB.
+
+Before dropping any collection, confirm nothing live points at it — check every `COLLECTION_NAME` in
+`servers.json` and every `qdrant_collection` in the indexer yamls. A bare name appearing only in a
+comment or an eval fixture is not a live pointer.
 
 The authoritative collection-to-server mapping lives in
 `mcps/qdrant-mcp/servers.json` (`COLLECTION_NAME` / `EMBEDDING_MODEL` per server) — read it rather
@@ -293,6 +299,43 @@ reindex` means the index is **frozen behind a stale lock** -- see Troubleshootin
 curl http://localhost:6333/healthz           # Qdrant
 curl http://localhost:7020/status             # mcp-proxy
 ```
+
+### Seeing inside the single MCP container
+
+One `qdrant-mcp` container serves **all four** MCP servers — that is how `mcp-proxy` works (it hosts
+N servers from one `servers.json`, each at `/servers/<name>/sse`), not a merge of things that used
+to be separate. The cost is that `docker ps` shows one container, so per-server state is invisible
+there. It is not actually hidden — it is just not surfaced:
+
+```bash
+# Per-server state + when the API was last touched. This is the one you want.
+MSYS_NO_PATHCONV=1 curl -s http://localhost:7020/status
+```
+
+```json
+{"api_last_activity":"2026-08-17T18:15:35Z",
+ "server_instances":{"qdrant-notes-work":"configured","qdrant-code-work":"configured",
+                     "qdrant-code-public":"configured","qdrant-personal":"configured"}}
+```
+
+`api_last_activity` is a staleness signal in its own right — if it is days old, nothing has queried
+through the proxy since then.
+
+**Qdrant ships a web UI.** Collections, point counts, payload inspection, and a search playground:
+
+```
+http://localhost:6333/dashboard
+```
+
+**A per-server poller already runs.** `mcpx-mcp-status-1` hits `stdio-proxy:7030/status` every 30s
+and prints one ✅/❌ line per server. Its output only goes to its own logs:
+
+```bash
+docker logs --tail 5 mcpx-mcp-status-1
+```
+
+> `MSYS_NO_PATHCONV=1` matters on the curl above: Git Bash rewrites a leading `/status` into
+> `C:/Program Files/Git/status`.
 
 ## Troubleshooting
 
