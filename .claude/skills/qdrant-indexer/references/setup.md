@@ -15,13 +15,14 @@ Create or update `~/ai/local.yaml` with paths for this machine:
 
 ```yaml
 obsidian:
-  vault_path: C:\Users\<user>\Obsidian\<vault>   # or /Users/<user>/Obsidian/<vault>
+  vault_path: C:\Users\<user>\Obsidian   # root holding every vault (or /Users/<user>/Obsidian)
+  default_vault: <vault>                 # the vault the indexer reads
 
 repos:
   base_path: C:\src                      # or /Users/<user>/Repositories
 ```
 
-These are read by `run.sh` and exported as `VAULT_PATH` / `REPOS_BASE` for Docker volume mounts.
+These are read by `run.sh` and exported as `VAULT_PATH` / `REPOS_BASE` for Docker volume mounts. `VAULT_PATH` is the default vault (`vault_path/default_vault`), resolved by `obsidian-notes/scripts/vault.sh --default`; a legacy config without `default_vault` uses `vault_path` as-is.
 
 ## 2. Docker network
 
