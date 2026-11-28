@@ -62,6 +62,20 @@ Without `NEKO_TAILNET_ORIGIN` the viewer page loads but its stream websocket is
 refused (403). Tailnet ACLs decide who reaches the node; give it no more access
 than the devices that should drive this browser.
 
+## Agents and tabs
+
+- Tabs live in `chromium_personal`, so they survive mcpx reconnects and sidecar
+  restarts. The sidecar keeps Playwright MCP's default 5 s client heartbeat; a
+  missed ping costs mcpx a reconnect, not tabs.
+- mcpx serves every agent through one MCP session, so agents share one current
+  tab and any agent's call can switch it.
+- Each new session (first attach or mcpx reconnect) makes the first existing tab
+  current, which can be one opened in the viewer. Until an agent opens or
+  selects its own tab, `browser_navigate` drives that tab. `browser_tabs`
+  `list` shows every open tab's title and URL, viewer tabs included.
+- A tab opened with `browser_tabs` `new` can stay behind the one the viewer
+  shows; `browser_tabs` `select` brings it to the front.
+
 ## Security model
 
 - Nothing is published beyond `127.0.0.1`; the tailnet viewer goes through
@@ -82,9 +96,13 @@ than the devices that should drive this browser.
   and `browser_network_request(s)` (full headers and bodies). New upstream
   tools stay hidden until listed there.
 - Page snapshots include form field values, passwords included, so an agent
-  must not snapshot a page where a credential has been filled in.
+  must not snapshot a page where a credential has been filled in. Action tools
+  such as `browser_navigate` and `browser_tabs` `new` also save the snapshot to
+  `/home/node/.playwright-mcp/page-*.yml` in `mcp_playwright_personal` and
+  return only a link; those files stay there in plain text until the container
+  is recreated.
 - Keeper stays usable in this browser by design. Agent behaviour around it,
   sign-in hand-off and page-content prompt injection is governed by prompt
-  guardrails: a user-level Claude Code rule (`~/.claude/rules/`) and the same
-  text in Claude Desktop's personal preferences. They are guidance, not a
-  security boundary.
+  guardrails: machine-local agent instructions kept outside this repo, and a
+  condensed copy in Claude Desktop's personal preferences. They are guidance,
+  not a security boundary.

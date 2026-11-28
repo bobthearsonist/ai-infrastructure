@@ -22,9 +22,16 @@ Two containers from the same image:
 
 Tabs belong to the browser, not to an MCP session, so they survive gateway
 reconnects and MCP server restarts, and concurrent sessions share one browser
-instead of failing with "Browser is already in use". After a reconnect the
-server's current tab resets: agents should list tabs and select their own.
-The profile lives in the container and resets when the stack is recreated.
+instead of failing with "Browser is already in use". `--shared-browser-context`
+on a server-launched browser is no substitute: that context closes when the last
+session disconnects, so a gateway reconnect still starts from a blank tab.
+After a reconnect the server's current tab resets: agents should list tabs and
+select their own. The profile lives in the container and resets when the stack
+is recreated.
+
+The MCP server keeps Playwright MCP's default client heartbeat: a session ends
+when one ping goes unanswered for 5 s. With the browser outliving the session,
+that costs mcpx a reconnect, not tabs.
 
 ## Updating
 
@@ -37,6 +44,9 @@ client on the same Playwright build:
 ```sh
 docker compose pull && docker compose up -d
 ```
+
+mcpx reconnects to the recreated stack on its own within a few seconds; it does
+not need a restart.
 
 ## Port
 

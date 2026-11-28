@@ -31,6 +31,9 @@ lsof -nP -iTCP:7017 -sTCP:LISTEN   # expect node listening on 127.0.0.1
 
 Remove with `launchctl bootout gui/$(id -u)/com.bobthearsonist.playwright-chrome-mcp`.
 
+`~/.local/bin` holds plain copies: change the launchers here and copy them
+again, or the next install overwrites edits made to the installed copies.
+
 ## mcpx registration
 
 - `mcps/mcpx/mcp.json`: `playwright-chrome` → `http://host.docker.internal:7017/sse`.
@@ -52,8 +55,20 @@ Remove with `launchctl bootout gui/$(id -u)/com.bobthearsonist.playwright-chrome
 - Clicks in a background Chrome tab time out (Chrome throttles animation frames
   there, so Playwright's stability check never passes); act through the page or
   bring the tab to the front.
-- Agent guardrails are prompt-level (`~/.claude/rules/` and Claude Desktop
-  personal preferences), not a security boundary.
+- Page snapshots include form field values, passwords included, so agents must
+  not snapshot a page where a password manager or a person has filled in a
+  credential. Action tools such as `browser_navigate` and `browser_tabs` `new`
+  also save the snapshot to a `page-*.yml` file and return only a link. The
+  LaunchAgent starts the bridge in `/`, so those files land in `.playwright-mcp`
+  under the temp directory.
+- Each tab belongs to one client connection: agents behind mcpx cannot drive a
+  tab that a Claude Desktop chat holds. The extension's Connected clients page
+  lists each client and its tab. Desktop keeps a chat's server, and its tab,
+  until Desktop restarts, even after the entry is removed from
+  `claude_desktop_config.json`.
+- Agent guardrails are prompt-level (machine-local agent instructions kept
+  outside this repo, and Claude Desktop personal preferences), not a security
+  boundary.
 
 ## Connection stability
 
