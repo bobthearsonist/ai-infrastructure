@@ -125,6 +125,8 @@ client permission layer there.
 - **`mcpx-stdio-proxy` is a deliberate compose alias**, not the auto-generated `stdio-proxy` (which collides with agentgateway's stdio-proxy on ai-shared). See memory note `reference_mcp_router_architecture` memory.
 - **Diagnostic shortcut.** Set `LOG_LEVEL=debug` in compose env, restart; the first log line after startup is `Config loaded successfully permissions=... toolGroups=...` — the full parsed view. Revert to default after.
 - **Hub strictness gate is separate** (`STRICTNESS_REQUIRED` env). Defaults `false` for personal mode and doesn't affect us. Watch for `NotAllowedError: Server "X" is not in catalog` if it ever flips on.
+- **One upstream session per backend.** mcpx serves every client through a single session to each backend and replaces it when a ping or `tools/list` fails. On the Playwright backends all agents therefore share one current tab, and because calls on a session are not serialized, another agent can switch that tab between two of yours. Each reconnect is a new Playwright MCP session whose current tab resets; tabs survive it in `mcps/playwright` and `mcps/neko`, whose browsers outlive the MCP session.
+- **`NODE_OPTIONS` stops host-routed upstreams dropping together.** `host.docker.internal` resolves to an IPv4 and an unroutable IPv6 address. Node's happy-eyeballs gives the IPv4 attempt 250 ms, so a busy event loop or a Docker VM stall abandons a working connect, falls over to IPv6 (`ENETUNREACH`) and every upstream behind `host.docker.internal` reconnects at once. `--no-network-family-autoselection --dns-result-order=ipv4first` in `docker-compose.yml` turn that off and prefer IPv4. Upstreams on the Docker networks resolve to one address and are unaffected.
 
 ## Adding a backend
 
