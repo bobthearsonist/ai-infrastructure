@@ -38,7 +38,6 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | --------------------- | ------------------ | ----------------- | ------------------------------------------------------------- |
 | sequential-thinking   | core               | stdio (local npx) | spawned by mcpx                                               |
 | memory                | core               | SSE               | `memory-mcp:7040/servers/memory/sse`                          |
-| kapture               | browser            | stdio (local npx) | spawned by mcpx                                               |
 | context7              | coding             | streamable-http   | `host.docker.internal:7008/mcp`                               |
 | qdrant-notes-work     | knowledge-notes-work  | SSE               | `host.docker.internal:7020/servers/qdrant-notes-work/sse`     |
 | qdrant-code-work      | knowledge-code-work   | SSE               | `host.docker.internal:7020/servers/qdrant-code-work/sse`      |
@@ -47,6 +46,8 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | hass-mcp              | homelab            | SSE               | `mcpx-stdio-proxy:7030/servers/hass-mcp/sse` (uvx via proxy)  |
 | photoshop             | creative           | SSE               | `mcpx-stdio-proxy:7030/servers/photoshop/sse` (uvx via proxy) |
 | playwright            | browser            | SSE               | `host.docker.internal:7007/sse` (not on ai-shared; see Security) |
+| playwright-personal   | browser-personal   | SSE               | `host.docker.internal:7016/sse` (sidecar in `mcps/neko`)      |
+| playwright-chrome     | browser-chrome     | SSE               | `host.docker.internal:7017/sse` (host bridge, not a container) |
 | monarch-money         | personal-finance   | SSE               | `monarch-money-mcp:7012/servers/monarch-money/sse`            |
 | fantastical           | calendar           | SSE               | `host.docker.internal:7013/sse` (host bridge, not a container) |
 | amazon-orders         | personal-finance   | SSE               | `host.docker.internal:7014/sse` (host bridge, not a container) |
@@ -69,16 +70,11 @@ to it, after which its tools fail with `-32602` until mcpx is bounced
 > launched with `command: docker` is ever added and `privileged` comes back,
 > this hazard returns with it — use `docker stop -t 30` + `docker start` then.
 
-> Known inconsistency, not resolved here: this table has long listed `playwright`
-> at `host.docker.internal:7007/sse`, matching the Security note below, while
-> `mcp.json` actually has `http://mcp_playwright:7007/sse`. One of the two is
-> stale. Worth settling, but it predates and is unrelated to the rows above.
-
 ## Tool groups (app.yaml)
 
 | Group              | Tools allowed to | Servers                       |
 | ------------------ | ---------------- | ----------------------------- |
-| core               | all consumers    | sequential-thinking, memory   |
+| core               | all but goose    | sequential-thinking, memory   |
 | coding             | all consumers    | context7                      |
 | knowledge-notes-work  | all consumers    | qdrant-notes-work             |
 | knowledge-code-work   | all consumers    | qdrant-code-work              |
@@ -87,18 +83,23 @@ to it, after which its tools fail with `-32602` until mcpx is bounced
 | devops             | all consumers    | azure-devops (not configured) |
 | diagrams           | all consumers    | mermaid (not configured)      |
 | homelab            | all consumers    | hass-mcp                      |
-| browser            | all consumers    | playwright, kapture           |
-| creative           | all consumers    | photoshop                     |
-| code-quality       | all consumers    | sonarqube                     |
+| browser            | all but copilot-cli, goose | playwright          |
+| browser-personal   | claude-code, claude-desktop, copilot-cli, opencode, goose | playwright-personal (22 tools) |
+| browser-chrome     | claude-code, claude-desktop, copilot-cli, opencode, goose | playwright-chrome (22 tools) |
+| creative           | all but goose    | photoshop                     |
+| code-quality       | all but copilot-cli | sonarqube                  |
 | personal-finance   | claude-code, claude-desktop, copilot-cli, opencode | monarch-money (27 read tools), amazon-orders (11 read tools) |
 | calendar           | claude-code, claude-desktop, copilot-cli, opencode | fantastical                   |
-| paperless-read     | claude-code, claude-desktop, copilot-cli | paperless           |
+| paperless-read     | claude-code, claude-desktop, copilot-cli, opencode | paperless (15 read tools) |
 
-Note the right-hand column: `personal-finance`, `calendar` and `paperless-read`
+Note the middle column: `personal-finance`, `calendar` and `paperless-read`
 are **not** granted to every consumer — the work copilots (`vscode-copilot`,
 `vscode-insiders-copilot`) and the remaining clients are deliberately excluded
-from personal financial, calendar and document data. Every other group is
-all-consumers.
+from personal financial, calendar and document data. `browser-personal` and
+`browser-chrome` act as the signed-in user on every site, so they go to the same
+four consumers plus `goose`. `goose` (local models) otherwise gets a lean list
+without `core`, `browser` or `creative`, and `copilot-cli` has neither
+`browser` nor `code-quality`.
 
 Both services in `personal-finance` carry an **explicit read-only tool
 allowlist**, never `"*"`. For monarch-money that followed a `"*"` once exposing
@@ -107,6 +108,12 @@ discipline, withholding `sign_in` (would let any consumer trigger a browser auth
 flow) and `update_config`. agentgateway cannot filter per-tool, so the same
 backends reached through *that* gateway expose everything — gate writes at the
 client permission layer there.
+
+`browser-personal` and `browser-chrome` carry the same explicit 22-tool list.
+It withholds `browser_run_code_unsafe` (arbitrary code, which can reach the
+password-manager extension) and `browser_network_request(s)` (full headers and
+bodies, cookies and login posts included); tools added upstream stay hidden
+until they are listed.
 
 ## Configuration
 
