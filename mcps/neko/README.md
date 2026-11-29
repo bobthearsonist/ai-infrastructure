@@ -29,11 +29,16 @@ browser that a human signs in to, attached to later over CDP, is not flagged.
 
 ```bash
 docker compose up -d
-# Recreating the stack recreates the sidecar and orphans mcpx's session to it:
-docker stop -t 30 mcpx && docker start mcpx
-# Claude Desktop's mcp-remote bridge stops retrying after an mcpx restart:
-# quit and reopen Claude Desktop afterwards.
 ```
+
+mcpx reconnects to a recreated sidecar by itself: its upstream watchdog's next
+ping on the old session fails, and it connects to `playwright-personal` again a
+few seconds later (`docker logs mcpx` shows `Upstream server ping failed,
+triggering reconnect`, then `Client connected`). Do not restart mcpx for this.
+A restart drops every backend for every client, and Claude Desktop's mcp-remote
+bridge stops retrying after one, so Desktop would need relaunching too. Only if
+the tools still fail a minute later and those log lines are missing, restart it
+with `docker stop -t 30 mcpx && docker start mcpx`.
 
 When bumping the image, diff `config/wrapped-chromium` against the image's
 `/usr/bin/wrapped-chromium` and carry over upstream changes.
