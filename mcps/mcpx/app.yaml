@@ -34,6 +34,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - browser-personal
+        - browser-chrome
     claude-desktop:
       _type: default-block
       consumerGroupKey: claude-desktop
@@ -53,6 +55,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - browser-personal
+        - browser-chrome
     vscode-copilot:
       _type: default-block
       consumerGroupKey: vscode-copilot
@@ -102,6 +106,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - browser-personal
+        - browser-chrome
     opencode:
       _type: default-block
       consumerGroupKey: opencode
@@ -121,6 +127,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - browser-personal
+        - browser-chrome
     cline:
       _type: default-block
       consumerGroupKey: cline
@@ -169,11 +177,11 @@ permissions:
         - browser
         - creative
         - code-quality
+    # Local models via Goose: a lean list, which still includes the personal browsers.
     goose:
       _type: default-block
       consumerGroupKey: goose
       allow:
-        - core
         - coding
         - knowledge-notes-work
         - knowledge-code-work
@@ -182,9 +190,9 @@ permissions:
         - devops
         - diagrams
         - homelab
-        - browser
-        - creative
         - code-quality
+        - browser-personal
+        - browser-chrome
   clientNames: {}
 toolGroups:
   - name: core
@@ -227,6 +235,67 @@ toolGroups:
   - name: browser
     services:
       playwright: "*"
+  # Logged-in personal Chromium (mcps/neko). Acts as the signed-in user on every
+  # site, so it is granted only to claude-code, claude-desktop, goose, copilot-cli
+  # (CLI and Copilot app) and opencode.
+  - name: browser-personal
+    services:
+      # Explicit list. Withheld: browser_run_code_unsafe (arbitrary code, can
+      # reach the Keeper extension) and browser_network_request(s) (full
+      # headers and bodies: cookies, login posts). Tools added upstream stay
+      # hidden until listed here.
+      playwright-personal:
+        - browser_click
+        - browser_close
+        - browser_console_messages
+        - browser_drag
+        - browser_drop
+        - browser_emulate_media
+        - browser_evaluate
+        - browser_file_upload
+        - browser_fill_form
+        - browser_find
+        - browser_handle_dialog
+        - browser_hover
+        - browser_navigate
+        - browser_navigate_back
+        - browser_press_key
+        - browser_resize
+        - browser_select_option
+        - browser_snapshot
+        - browser_tabs
+        - browser_take_screenshot
+        - browser_type
+        - browser_wait_for
+  # Real Chrome (mcps/playwright-chrome, host bridge on :7017). Drives the
+  # user's own signed-in Chrome; granted to the same consumers as browser-personal.
+  - name: browser-chrome
+    services:
+      # Same explicit list as browser-personal: withholds browser_run_code_unsafe
+      # and browser_network_request(s).
+      playwright-chrome:
+        - browser_click
+        - browser_close
+        - browser_console_messages
+        - browser_drag
+        - browser_drop
+        - browser_emulate_media
+        - browser_evaluate
+        - browser_file_upload
+        - browser_fill_form
+        - browser_find
+        - browser_handle_dialog
+        - browser_hover
+        - browser_navigate
+        - browser_navigate_back
+        - browser_press_key
+        - browser_resize
+        - browser_select_option
+        - browser_snapshot
+        - browser_tabs
+        - browser_take_screenshot
+        - browser_type
+        - browser_wait_for
   - name: creative
     services:
       photoshop: "*"

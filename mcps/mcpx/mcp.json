@@ -18,6 +18,16 @@
       "type": "sse",
       "icon": "#45BA4B"
     },
+    "playwright-personal": {
+      "url": "http://host.docker.internal:7016/sse",
+      "type": "sse",
+      "icon": "#E67E22"
+    },
+    "playwright-chrome": {
+      "url": "http://host.docker.internal:7017/sse",
+      "type": "sse",
+      "icon": "#2EAD33"
+    },
     "photoshop": {
       "url": "http://mcpx-stdio-proxy:7030/servers/photoshop/sse",
       "type": "sse",
