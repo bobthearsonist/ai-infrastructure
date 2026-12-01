@@ -8,10 +8,10 @@ services:
   # (the stdio-proxy has no docker socket and this image is Java/Docker-only).
   # https://github.com/SonarSource/sonarqube-mcp-server
   sonarqube-mcp:
-    # Pinned by digest (the 2026-08-04 build): an upstream release can change or drop tools, and
+    # Pinned to an exact release: upstream minor releases have removed or changed tools, and
     # agent workflows depend on analyze_code_snippet. Upgrade deliberately: pull the new tag,
-    # check tools/list, then replace this digest.
-    image: sonarsource/sonarqube-mcp@sha256:edf80a38956d7d8de75166c1ae173b73c8a01a9a62038232ce0b75ead7dc450c
+    # check tools/list, then change the tag here.
+    image: sonarsource/sonarqube-mcp:1.33.0.5260
     container_name: sonarqube_mcp
     restart: unless-stopped
     pull_policy: missing
