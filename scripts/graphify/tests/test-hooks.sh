@@ -299,7 +299,10 @@ def _rebuild_code(watch_path, *, changed_paths=None, incremental=False,
         mode = "paths " + ",".join(sorted(str(p).replace("\\", "/") for p in changed_paths))
     with open(os.environ["GRAPHIFY_TEST_RECORD"], "a") as fh:
         fh.write(f"REBUILD {mode}\n")
-    return True
+    fail = os.environ.get("GRAPHIFY_TEST_FAIL", "")
+    if fail == "raise":
+        raise RuntimeError("stub rebuild failed")
+    return fail != "false"
 EOF
     # A python that imports the stub graphify and notes when the list
     # regenerator has finished, so the test knows a launch has settled.
@@ -381,6 +384,29 @@ REBUILD paths beta-work/src/K.cs"
         expect "with no graph.json the rebuild leaves the first build to a manual run$2" "REGEN rc=0"
         if [ "$(grep -c "no graph at" "$LOG")" -gt "$_before" ]; then ok "the log says the graph is missing$2"
         else bad "the log says the graph is missing$2"; fi
+
+        # graphify drains the queue before it rebuilds, so a failed path
+        # rebuild has used up its paths; the next launch must redo them.
+        for _how in false raise; do
+            export GRAPHIFY_TEST_FAIL=$_how
+            launch_and_wait "REGEN rc=0
+REBUILD paths beta-work/src/M.cs" "beta-work/src/M.cs"
+            unset GRAPHIFY_TEST_FAIL
+            expect "the path rebuild ran and failed ($_how)$2" "REGEN rc=0
+REBUILD paths beta-work/src/M.cs"
+            if [ -f "$MARKER" ] && grep -q "M.cs" "$WS/graphify-out/.pending_changes"; then
+                ok "a failed path rebuild ($_how) keeps its paths and asks for an incremental pass$2"
+            else
+                bad "a failed path rebuild ($_how) keeps its paths and asks for an incremental pass$2"
+            fi
+            rm -f "$WS/graphify-out/.pending_changes"
+            launch_and_wait "REGEN rc=0
+REBUILD incremental" ""
+            expect "the next launch, even with no paths, redoes it ($_how)$2" "REGEN rc=0
+REBUILD incremental"
+            if [ ! -f "$MARKER" ]; then ok "the retry cleared the marker ($_how)$2"
+            else bad "the retry cleared the marker ($_how)$2"; fi
+        done
 
         g -C "$WS/beta" worktree remove --force "$WS/beta-work"
         launch_and_wait "REGEN rc=0
