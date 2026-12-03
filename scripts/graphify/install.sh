@@ -128,6 +128,8 @@ if [ "$IGNORE" = 1 ]; then
 
     if [ "$DRY" = 1 ]; then
         _out=$(mktemp "${TMPDIR:-/tmp}/graphifyignore.XXXXXX")
+        # Also when the install is interrupted, a reader closing the pipe included.
+        trap 'rm -f "$_out"' EXIT
         _src=$LIVE
         [ -f "$_src" ] || _src="$HERE/workspace.graphifyignore"
         # shellcheck disable=SC2086 # PY may be "py -3"
