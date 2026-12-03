@@ -14,11 +14,12 @@ Environment:
   GRAPHIFY_REBUILD_TIMEOUT seconds before the rebuild is aborted (default 600;
                            needs SIGALRM, so it has no effect on Windows)
 
-In auto mode a pending worktree-list change (the .worktree_list_changed marker
-that graphify-worktree-list.py writes) asks for an incremental pass: the
-manifest diff extracts a newly listed worktree in full and the ignore-rule
-sweep evicts a dropped one. Otherwise only the changed paths are re-extracted,
-which never brings a newly listed worktree's untouched files into the graph.
+In auto mode the .worktree_list_changed marker asks for an incremental pass:
+the manifest diff extracts a newly listed worktree in full and the ignore-rule
+sweep evicts a dropped one. graphify-worktree-list.py writes it when the
+managed list changes, and the hooks write it when a listed directory is
+checked out anew. Otherwise only the changed paths are re-extracted, which
+never brings a newly listed worktree's untouched files into the graph.
 """
 
 from __future__ import annotations
@@ -137,7 +138,7 @@ def main() -> int:
             ok = engine_rebuild(force=force)
         elif mode == "incremental":
             why = marker.split(" ", 1)[-1].strip() if marker else "requested"
-            log(f"incremental rebuild of the workspace graph at {workspace} (worktree list: {why})")
+            log(f"incremental rebuild of the workspace graph at {workspace} (reason: {why})")
             # The manifest diff covers this event's changed paths as well.
             ok = engine_rebuild(incremental=True, force=force)
         else:
