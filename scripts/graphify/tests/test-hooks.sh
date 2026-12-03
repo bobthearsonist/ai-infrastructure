@@ -255,20 +255,6 @@ EOF
     write_config "$T/nohooks"
     export GRAPHIFY_HOOK_LIB="$BIN/graphify-hook-lib.sh"
 
-    WS=$T/ws2
-    export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
-    mkdir -p "$WS/graphify-out"
-    cat > "$WS/.graphifyignore" <<'EOF'
-*/
-!beta/
-# --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
-# --- END managed worktrees ---
-EOF
-    g init -q "$WS/beta"
-    commit_file "$WS/beta" README.md
-    g -C "$WS/beta" worktree add -q -b work "$WS/beta-work"
-    MARKER=$WS/graphify-out/.worktree_list_changed
-
     # launch_and_wait <expected record> <changed>: launch, then wait for the
     # detached rebuild to write the expected record (or time out).
     launch_and_wait() {
@@ -282,43 +268,68 @@ EOF
         sleep 3
     }
 
-    launch_and_wait "REGEN rc=0
+    # part2 <workspace> <suffix for the check names>
+    part2() {
+        WS=$1
+        export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
+        mkdir -p "$WS/graphify-out"
+        cat > "$WS/.graphifyignore" <<'EOF'
+*/
+!beta/
+# --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
+# --- END managed worktrees ---
+EOF
+        g init -q "$WS/beta"
+        commit_file "$WS/beta" README.md
+        g -C "$WS/beta" worktree add -q -b work "$WS/beta-work"
+        MARKER=$WS/graphify-out/.worktree_list_changed
+        : > "$REC"
+
+        launch_and_wait "REGEN rc=0
 REBUILD incremental" ""
-    expect "a new worktree enters the list and gets an incremental rebuild" "REGEN rc=0
+        expect "a new worktree enters the list and gets an incremental rebuild$2" "REGEN rc=0
 REBUILD incremental"
-    if grep -qx '!beta-work/' "$WS/.graphifyignore"; then ok "the managed block lists beta-work"
-    else bad "the managed block lists beta-work"; fi
-    if [ ! -f "$MARKER" ]; then ok "the rebuild cleared the list-change marker"
-    else bad "the rebuild cleared the list-change marker"; fi
+        if grep -qx '!beta-work/' "$WS/.graphifyignore"; then ok "the managed block lists beta-work$2"
+        else bad "the managed block lists beta-work$2"; fi
+        if [ ! -f "$MARKER" ]; then ok "the rebuild cleared the list-change marker$2"
+        else bad "the rebuild cleared the list-change marker$2"; fi
 
-    launch_and_wait "REGEN rc=0" ""
-    expect "an unchanged list with nothing to index does not rebuild" "REGEN rc=0"
+        launch_and_wait "REGEN rc=0" ""
+        expect "an unchanged list with nothing to index does not rebuild$2" "REGEN rc=0"
 
-    launch_and_wait "REGEN rc=0
+        launch_and_wait "REGEN rc=0
 REBUILD paths beta-work/src/K.cs" "beta-work/src/K.cs"
-    expect "changed paths with an unchanged list rebuild just those paths" "REGEN rc=0
+        expect "changed paths with an unchanged list rebuild just those paths$2" "REGEN rc=0
 REBUILD paths beta-work/src/K.cs"
 
-    g -C "$WS/beta" worktree remove --force "$WS/beta-work"
-    launch_and_wait "REGEN rc=0
+        g -C "$WS/beta" worktree remove --force "$WS/beta-work"
+        launch_and_wait "REGEN rc=0
 REBUILD incremental" "beta/src/L.cs"
-    expect "a removed worktree leaves the list through an incremental rebuild" "REGEN rc=0
+        expect "a removed worktree leaves the list through an incremental rebuild$2" "REGEN rc=0
 REBUILD incremental"
-    if grep -q '^!beta-work/' "$WS/.graphifyignore"; then bad "the managed block dropped beta-work"
-    else ok "the managed block dropped beta-work"; fi
+        if grep -q '^!beta-work/' "$WS/.graphifyignore"; then bad "the managed block dropped beta-work$2"
+        else ok "the managed block dropped beta-work$2"; fi
 
-    export GRAPHIFY_REBUILD_MODE=full
-    launch_and_wait "REGEN rc=0
+        export GRAPHIFY_REBUILD_MODE=full
+        launch_and_wait "REGEN rc=0
 REBUILD full" ""
-    unset GRAPHIFY_REBUILD_MODE
-    expect "GRAPHIFY_REBUILD_MODE=full runs a full rebuild through the same path" "REGEN rc=0
+        unset GRAPHIFY_REBUILD_MODE
+        expect "GRAPHIFY_REBUILD_MODE=full runs a full rebuild through the same path$2" "REGEN rc=0
 REBUILD full"
+    }
 
+    part2 "$T/ws2" ""
     if grep -q "graphify-workspace" "$HOME/.cache/graphify-workspace-rebuild.log" 2>/dev/null; then
         ok "rebuild output went to the scratch log"
     else
         bad "rebuild output went to the scratch log"
     fi
+
+    # Some callers (agent shells among them) switch off MSYS's own conversion
+    # of /c/... paths for native programs; the launch must not depend on it.
+    export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
+    part2 "$T/ws2-noconv" " (MSYS path conversion off)"
+    unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL
 fi
 
 echo
