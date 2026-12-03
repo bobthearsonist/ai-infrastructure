@@ -133,22 +133,27 @@ graphify_index_changes() {
     _gic_label="$1"
     _gic_changed="$2"
     _gic_root=$(graphify_resolve_scan_root)
-    # No graph yet: the initial build is a manual one-shot. Test the graph, not
-    # the directory: graphify-out may be a junction that always exists, and a
-    # path rebuild with no graph writes a graph of just those files while
-    # graphify records the whole scan in its manifest, so a later
-    # `graphify update` would find nothing to do and the graph stays partial.
-    [ -f "$_gic_root/graphify-out/graph.json" ] || return 0
+    # No graphify-out: this scan root is not set up for graphify.
+    [ -d "$_gic_root/graphify-out" ] || return 0
+    # No graph yet: the first build is a manual one, so nothing is launched.
+    # Test the graph, not the directory: graphify-out may be a junction that
+    # always exists, and a path rebuild with no graph writes a graph of just
+    # those files while graphify records the whole scan in its manifest, so
+    # the first `graphify update` would find nothing to do and the graph would
+    # stay partial. A commit's paths are still queued, below.
+    _gic_graph=0
+    [ -f "$_gic_root/graphify-out/graph.json" ] && _gic_graph=1
     _gic_target=$(graphify_workspace_target "$_gic_root")
     case "$_gic_target" in
         "index "*) _gic_name=${_gic_target#index } ;;
         "refresh "*)
-            graphify_launch_rebuild "" "$_gic_root"
+            [ "$_gic_graph" = 0 ] || graphify_launch_rebuild "" "$_gic_root"
             return 0
             ;;
         *) return 0 ;;
     esac
     if [ "${3:-}" = "new" ]; then
+        [ "$_gic_graph" = 1 ] || return 0
         # A listed worktree removed and added again at the same path, on
         # another branch, leaves the list unchanged, so nothing else would
         # evict the old branch's nodes. There is no diff to name the files,
@@ -163,6 +168,13 @@ graphify_index_changes() {
     _gic_paths=$(printf '%s\n' "$_gic_changed" |
         awk -v p="$_gic_name/" 'NF && $0 !~ /^graphify-out\// { print p $0 }')
     [ -n "$_gic_paths" ] || return 0
+    if [ "$_gic_graph" = 0 ]; then
+        # A first build may be running: `graphify update` drains this queue
+        # when it finishes, so a commit made meanwhile is not lost. With no
+        # build running, the first one covers these paths anyway.
+        _gic_queued=$(graphify_queue_pending "$_gic_root" "$_gic_paths") || :
+        return 0
+    fi
     # Only announce on a terminal. Git hooks inherit the caller's stdout, so when
     # an agent runs git this line lands inside an unrelated tool result - one
     # session collected 104 copies, up to 11 in a single result. The rebuild is

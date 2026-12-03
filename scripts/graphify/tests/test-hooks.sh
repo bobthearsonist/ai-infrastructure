@@ -253,14 +253,25 @@ expect "GRAPHIFY_SKIP_HOOK=1 skips the hook" ""
 
 mv "$WS/graphify-out" "$WS/graphify-out.off"
 commit_file "$WS/alpha" src/J.cs
+_made=$([ -e "$WS/graphify-out" ] && echo yes)
 mv "$WS/graphify-out.off" "$WS/graphify-out"
 expect "no graphify-out under the scan root means no graph to update" ""
+if [ -z "$_made" ]; then ok "a scan root with no graphify-out gets none"
+else bad "a scan root with no graphify-out gets none"; fi
 
 # graphify-out can be a junction that always exists; only the graph counts.
+# A first build may be running, so the commit's paths are queued for it.
+rm -f "$WS/graphify-out/.pending_changes"
 mv "$WS/graphify-out/graph.json" "$WS/graphify-out/graph.json.off"
 commit_file "$WS/alpha" src/J2.cs
 mv "$WS/graphify-out/graph.json.off" "$WS/graphify-out/graph.json"
 expect "a graphify-out with no graph.json means no graph to update" ""
+if [ "$(cat "$WS/graphify-out/.pending_changes" 2>/dev/null)" = "alpha/src/J2.cs" ]; then
+    ok "with no graph.json the commit's paths are queued for the first build"
+else
+    bad "with no graph.json the commit's paths are queued for the first build"
+fi
+rm -f "$WS/graphify-out/.pending_changes"
 
 # A rebase replays several commits: post-commit stays quiet while it runs, and
 # post-rewrite names every file the replayed commits touched, in one launch.
@@ -403,16 +414,23 @@ REBUILD paths beta-work/src/K.cs"
         # The script guards too, for a launch that skipped the hooks' check.
         LOG=$HOME/.cache/graphify-workspace-rebuild.log
         _before=$(grep -c "no graph at" "$LOG")
+        rm -f "$WS/graphify-out/.pending_changes"
         mv "$WS/graphify-out/graph.json" "$WS/graphify-out/graph.json.off"
         launch_and_wait "REGEN rc=0" "beta-work/src/K2.cs"
         _i=0
-        while [ "$(grep -c "no graph at" "$LOG")" -le "$_before" ] && [ "$_i" -lt 20 ]; do
+        while ! grep -q "K2.cs" "$WS/graphify-out/.pending_changes" 2>/dev/null && [ "$_i" -lt 20 ]; do
             sleep 0.5; _i=$((_i + 1))
         done
         mv "$WS/graphify-out/graph.json.off" "$WS/graphify-out/graph.json"
         expect "with no graph.json the rebuild leaves the first build to a manual run$2" "REGEN rc=0"
         if [ "$(grep -c "no graph at" "$LOG")" -gt "$_before" ]; then ok "the log says the graph is missing$2"
         else bad "the log says the graph is missing$2"; fi
+        if grep -q "K2.cs" "$WS/graphify-out/.pending_changes" 2>/dev/null; then
+            ok "the rebuild queues the paths for the first build$2"
+        else
+            bad "the rebuild queues the paths for the first build$2"
+        fi
+        rm -f "$WS/graphify-out/.pending_changes"
 
         # graphify drains the queue before it rebuilds, so a failed path
         # rebuild has used up its paths; the next launch must redo them.

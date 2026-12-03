@@ -71,6 +71,13 @@ def clear_marker(seen: str) -> None:
         pass
 
 
+def queue_paths(changed: list[Path]) -> None:
+    """Append paths to graphify's queue, which its next locked rebuild drains."""
+    PENDING.parent.mkdir(parents=True, exist_ok=True)
+    with open(PENDING, "a", encoding="utf-8") as fh:
+        fh.write("".join(f"{os.fspath(p)}\n" for p in changed))
+
+
 def keep_for_next_launch(changed: list[Path], has_incremental: bool) -> None:
     """Make sure the next launch redoes the work of a failed path rebuild.
 
@@ -82,9 +89,7 @@ def keep_for_next_launch(changed: list[Path], has_incremental: bool) -> None:
     update graphify's manifest.
     """
     try:
-        PENDING.parent.mkdir(parents=True, exist_ok=True)
-        with open(PENDING, "a", encoding="utf-8") as fh:
-            fh.write("".join(f"{os.fspath(p)}\n" for p in changed))
+        queue_paths(changed)
         if has_incremental:
             tmp = MARKER.with_name(f"{MARKER.name}.{os.getpid()}.tmp")
             tmp.write_text(f"{time.time_ns()}-{os.getpid()} retry after a failed rebuild\n",
@@ -163,8 +168,16 @@ def main() -> int:
             # would write a graph of just these files, and graphify would
             # record the whole scan in its manifest, so that first build would
             # then find nothing to do; an incremental one would run in full.
+            # The paths are queued: a first build that is running drains them
+            # when it finishes.
             log(f"no graph at {workspace}/{GRAPH.as_posix()} yet; build it first with "
                 f"graphify update {workspace}")
+            if changed:
+                try:
+                    queue_paths(changed)
+                    log(f"queued {len(changed)} changed path(s) for that build")
+                except OSError as exc:
+                    log(f"could not queue the change set: {exc}")
             return 0
 
         timeout = int(os.environ.get("GRAPHIFY_REBUILD_TIMEOUT", "600"))
