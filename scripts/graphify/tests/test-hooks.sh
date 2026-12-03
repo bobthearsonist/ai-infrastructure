@@ -484,25 +484,31 @@ DEAD=$!
 wait "$DEAD"
 
 # One contender is one sh process, so it has its own $$. LOCK_TEST_STAGE names
-# the _gwl_test_point at which a second contender acts, once: it replaces the
-# lock with a fresh one owned by LIVE, or at "acquired" claims the directory
-# the first contender has just made.
+# the _gwl_test_points at which a second contender acts, once each: it replaces
+# the lock with a fresh one owned by LIVE, at "acquired" claims the directory
+# the first contender has just made, and at "restore" makes the lock directory
+# again without claiming it yet.
 #
 # LOCK_TEST_FAIL_STAMP=1 makes every ts write fail, and LOCK_TEST_FAIL_CLAIM=1
 # the first pid claim, as when a scanner holds the file.
 cat > "$T/contender.sh" <<'EOF'
 . "$LOCK_TEST_LIB"
 _gwl_test_point() {
-    [ "$1" = "${LOCK_TEST_STAGE:-}" ] || return 0
-    mkdir "$LOCK_TEST_ONCE" 2>/dev/null || return 0
-    if [ "$1" = acquired ]; then
-        echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid"
-    else
-        rm -rf "$_gwl_lock"
-        mkdir "$_gwl_lock"
-        date +%s > "$_gwl_lock/ts"
-        echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid"
-    fi
+    case " ${LOCK_TEST_STAGE:-} " in *" $1 "*) ;; *) return 0 ;; esac
+    mkdir "$LOCK_TEST_ONCE.$1" 2>/dev/null || return 0
+    case $1 in
+        acquired) echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid" ;;
+        restore)
+            mkdir "$_gwl_lock"
+            date +%s > "$_gwl_lock/ts"
+            ;;
+        *)
+            rm -rf "$_gwl_lock"
+            mkdir "$_gwl_lock"
+            date +%s > "$_gwl_lock/ts"
+            echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid"
+            ;;
+    esac
 }
 if [ -n "${LOCK_TEST_FAIL_STAMP:-}" ]; then
     _gwl_stamp_ts() { return 1; }
@@ -533,7 +539,7 @@ stale_lock() {
 }
 # contend <stage>: one contender, waiting at most 2 s
 contend() {
-    rm -rf "$T/once"
+    rm -rf "$T"/once.*
     : > "$REC3"
     LOCK_TEST_STAGE=$1 GRAPHIFY_LOCK_WAIT=2 sh "$T/contender.sh" > "$T/contender.log" 2>&1
 }
@@ -568,6 +574,16 @@ contend takeover
 check "a live lock caught by the takeover rename is put back" "| lock pid=LIVE | graves=0"
 grep -q "gave pid=$LIVE its lock back" "$T/contender.log" && ok "the put-back is logged" || bad "the put-back is logged"
 
+# The name can be taken again between the put-back's test and its rename, and
+# the rename then lands inside the newcomer's directory.
+stale_lock
+contend "takeover restore"
+check "a put-back that lands inside a newcomer's lock leaves the newcomer alone" "| lock pid=none | graves=0"
+grep -q "WARNING: renamed the live rebuild lock of pid=$LIVE" "$T/contender.log" &&
+    ok "the failed put-back is logged as a warning" || bad "the failed put-back is logged as a warning"
+if ls -A "$L" | grep -q stale; then bad "no copy of the old lock is left inside the new one"
+else ok "no copy of the old lock is left inside the new one"; fi
+
 rm -rf "$L"
 contend acquired
 check "a directory another contender claimed first is not ours" "| lock pid=LIVE | graves=0"
@@ -591,7 +607,7 @@ grep -q "lost the rebuild lock while taking it" "$T/contender.log" &&
 # Several real contenders against one stale lock, each holding it for a
 # second: the critical sections must never overlap, and none may be dropped.
 stale_lock
-rm -rf "$T/once"
+rm -rf "$T"/once.*
 : > "$REC3"
 _pids=""
 for _n in 1 2 3 4 5; do
