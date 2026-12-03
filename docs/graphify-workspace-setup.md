@@ -228,12 +228,13 @@ Nothing is written into the repo. Worktrees share their repo's config, so they a
 
 #### g. Initial build
 
-The hook only rebuilds INCREMENTALLY (changed files only). The first build needs to be a full build. Use the AST-only builder script (also below):
+The hooks only update an existing graph, and do nothing until `<scan_root>/graphify-out/` exists. Build the first one with graphify's own update command. It runs the same AST-only rebuild the hooks use, needs no LLM key, and builds everything when there is no graph yet:
 
 ```bash
-cd <scan_root>
-python ~/.local/bin/graphify-ast-build.py
+graphify update <scan_root>
 ```
+
+Later full rebuilds go through the hook path instead, so they queue behind hook rebuilds (see [Rebuild locking](#rebuild-locking)).
 
 Result: full `graph.json` + `GRAPH_REPORT.md` at `<output_dir>/`.
 
@@ -248,10 +249,9 @@ graphify hook install
 
 That installs post-commit + post-checkout hooks targeting `<repo>/graphify-out/`. Each commit rebuilds the per-repo graph in place.
 
-Initial build (without LLM key):
+Initial build (AST-only, no LLM key):
 ```bash
-cd <repo>
-python ~/.local/bin/graphify-ast-build.py
+graphify update <repo>
 ```
 
 Add `graphify-out/` to the repo's `.gitignore` so graph artifacts don't get tracked.
@@ -262,7 +262,7 @@ Add `graphify-out/` to the repo's `.gitignore` so graph artifacts don't get trac
 
 ### Hook scripts (workspace pattern)
 
-The source is [`scripts/graphify/`](../scripts/graphify/) in this repo. Edit them there and install; the copies in `~/.local/bin/` are install output.
+The source is [`scripts/graphify/`](../scripts/graphify/) in this repo. Edit the scripts there and install them. The copies in `~/.local/bin/` are install output, and the next install overwrites any edit made to them.
 
 | File | Role |
 |---|---|
@@ -343,22 +343,16 @@ python ~/.local/bin/graphify-worktree-list.py --explain
 
 `--write` rewrites the block, and does nothing when the result is unchanged. Edit the rest of the allowlist in `scripts/graphify/workspace.graphifyignore` and install it; do not hand-edit the block.
 
-### `graphify-ast-build.py` (initial builds, AST-only)
+### After a graphify upgrade
 
-Drives graphify's pipeline manually, skipping the semantic (LLM) step:
-
-1. `graphify.detect.detect(cwd)` — file detection
-2. `graphify.extract.extract(code_files)` — AST extraction via Tree-sitter
-3. Empty semantic merge
-4. `graphify.build.build_from_json` + clustering + report generation
-5. Writes `graph.json` + `GRAPH_REPORT.md` to `cwd/graphify-out/`
-
-Use it for any initial build where you don't want to set an LLM API key. The default `graphify <path>` CLI requires a key even for AST-only operations — this script bypasses that.
+graphify has no public rebuild API, so `bin/graphify-workspace-rebuild.py` calls two private functions in `graphify.watch`: `_rebuild_code` (with the `changed_paths`, `incremental` and `force` keywords) and `_apply_resource_limits`. Only `engine_has_incremental` and `engine_rebuild`, at the top of that file, touch them. After upgrading graphify, check that they still exist in the installed copy:
 
 ```bash
-cd <any-repo-or-workspace>
-python ~/.local/bin/graphify-ast-build.py
+"$(. ~/.local/bin/graphify-hook-lib.sh && graphify_detect_python)" -c \
+  "import inspect, graphify.watch as w; print(inspect.signature(w._rebuild_code)); w._apply_resource_limits"
 ```
+
+If one was renamed or re-signed, adapt those two functions and reinstall. `tests/test-hooks.sh` runs against a stub with the same signature, so it cannot detect such a change.
 
 ---
 
