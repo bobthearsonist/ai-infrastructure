@@ -494,6 +494,35 @@ for _p in $_pids; do wait "$_p"; done
 cat "$T"/contender.*.log > "$T/contender.log"
 check "five contenders on a stale lock run one at a time" "RAN RAN RAN RAN RAN | no lock | graves=0"
 
+# A launch with no paths, made only for a pending incremental request, must not
+# poll a busy lock for minutes: it leaves .pending_incremental for the rebuild
+# that holds the lock, and returns.
+if [ -n "${REAL_PY:-}" ]; then
+    WS=$T/ws2
+    export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
+    _out=$WS/graphify-out
+    rm -rf "$_out/.rebuild.lock.d" "$_out/.pending_incremental"
+    mkdir "$_out/.rebuild.lock.d"
+    date +%s > "$_out/.rebuild.lock.d/ts"
+    echo "$LIVE" > "$_out/.rebuild.lock.d/pid"
+    echo "1-1 requested by the test" > "$_out/.worktree_list_changed"
+    : > "$REC"
+    (. "$GRAPHIFY_HOOK_LIB" && graphify_launch_rebuild "" "$(graphify_resolve_scan_root)")
+    _i=0
+    while [ ! -f "$_out/.pending_incremental" ] && [ "$_i" -lt 60 ]; do
+        sleep 0.5
+        _i=$((_i + 1))
+    done
+    if [ -f "$_out/.pending_incremental" ]; then
+        ok "a list-only launch facing a busy lock queues the incremental pass at once"
+    else
+        bad "a list-only launch facing a busy lock queues the incremental pass at once"
+    fi
+    if [ -f "$_out/.worktree_list_changed" ]; then ok "the queued request keeps its marker"
+    else bad "the queued request keeps its marker"; fi
+    rm -rf "$_out/.rebuild.lock.d" "$_out/.pending_incremental" "$_out/.worktree_list_changed"
+fi
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
