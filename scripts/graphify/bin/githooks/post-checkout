@@ -77,18 +77,6 @@ if [ -n "$_IMPL" ] && [ -f "$_IMPL" ]; then
     note_rc $?
 fi
 
-# --- 1b. worktree session registration ---------------------------------------
-# post-checkout carries two unrelated jobs, so it gets two delegates. The one
-# above keeps the workspace graph fresh and needs a changed-file set; this one
-# only needs to know a checkout came into existence. It cannot be folded into
-# the hook above: that hook diffs prev-HEAD..new-HEAD, `git worktree add`
-# reports an unborn prev-HEAD, the diff yields nothing and it exits — the exact
-# event this needs is the one it drops.
-if [ "$EVENT" = "post-checkout" ] && [ -f "$GRAPHIFY_HOOK_BIN/graphify-session.sh" ]; then
-    run_delegate "$GRAPHIFY_HOOK_BIN/graphify-session.sh" hook-post-checkout "$@"
-    note_rc $?
-fi
-
 # --- 2. repo-local extras ----------------------------------------------------
 # Resolve via --git-common-dir, NOT `--git-path hooks`: once core.hooksPath is
 # set, `--git-path hooks` resolves to THIS shared directory, which would make a

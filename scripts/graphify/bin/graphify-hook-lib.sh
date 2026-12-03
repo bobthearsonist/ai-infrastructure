@@ -5,44 +5,42 @@
 #   - graphify-post-merge-hook.sh  (post-merge)
 #   - graphify-post-rewrite-hook.sh(post-rewrite)
 #
-# Source-of-truth: ~/.local/bin/graphify-hook-lib.sh
-# Installed as a COPY alongside each event hook in every Profisee canonical's
-# .git/hooks/ (the deployed hooks are self-contained copies, not the .d/
-# dispatcher model — see git-local-hooks-install.sh which is a DIFFERENT,
-# unused pattern).
+# Installed in ~/.local/bin next to those hooks, graphify-worktree-list.py and
+# graphify-workspace-rebuild.py. The shared dispatcher in ~/.local/bin/githooks
+# (global core.hooksPath) runs the hooks in place, so there is one copy.
 #
 # Provides:
-#   graphify_base_repo_name        -> echoes canonical repo name (worktree-safe)
 #   graphify_resolve_scan_root     -> echoes scan_root as /c/... git-bash path
+#   graphify_workspace_target      -> classifies the current checkout
+#   graphify_index_changes <label> <changed-newline-list>
+#                                  -> feeds a hook's changed files to the graph
 #   graphify_detect_python         -> echoes a python that can `import graphify`
 #   graphify_launch_rebuild <changed-newline-list> <workspace>
-#                                  -> detached, locked _rebuild_code
+#                                  -> detached, locked rebuild
 #
 # All functions are POSIX sh. No bashisms.
 
 export PYTHONHASHSEED=0
 
-# --- base repo name (worktree-safe) ----------------------------------------
-# The old hook used basename "$(git rev-parse --show-toplevel)", which for a
-# worktree yields the worktree dir name (e.g. "matching-oneof-factory") — the
-# allowlist (.graphifyignore) then drops every path, wasting a full rebuild.
-# Derive from the COMMON git dir's parent instead so worktrees map to canonical
-# (e.g. "matching").
-graphify_base_repo_name() {
-    _cd=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || _cd=""
-    if [ -z "$_cd" ]; then
-        # Fallback for git <2.31: --git-common-dir may be relative (".git").
-        _cd=$(git rev-parse --git-common-dir 2>/dev/null)
-        case "$_cd" in
-            /*|[A-Za-z]:*) : ;;
-            *) _cd="$(git rev-parse --show-toplevel 2>/dev/null)/$_cd" ;;
-        esac
-    fi
-    _cd=${_cd%/}          # strip trailing slash
-    _cd=${_cd%/.git}      # strip trailing /.git if present
-    # if it still ends in .git (no slash), strip it
-    case "$_cd" in *.git) _cd=$(dirname "$_cd") ;; esac
-    basename "$_cd"
+# --- paths ------------------------------------------------------------------
+# Convert a Windows-style path (C:\foo\bar or C:/foo) to Git Bash (/c/foo/bar).
+graphify_bash_path() {
+    case "$1" in
+        [A-Za-z]:\\*|[A-Za-z]:/*)
+            echo "$1" | sed 's|\\|/|g; s|^\([A-Za-z]\):|/\L\1|'
+            ;;
+        *) echo "$1" ;;
+    esac
+}
+
+# graphify_same_dir <a> <b> -- true when both name the same directory, after
+# resolving links and ignoring case (Windows paths are case-insensitive).
+graphify_same_dir() {
+    _gsd_a=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+    _gsd_b=$(cd "$2" 2>/dev/null && pwd -P) || return 1
+    [ "$_gsd_a" = "$_gsd_b" ] && return 0
+    [ "$(printf '%s' "$_gsd_a" | tr '[:upper:]' '[:lower:]')" = \
+      "$(printf '%s' "$_gsd_b" | tr '[:upper:]' '[:lower:]')" ]
 }
 
 # --- scan_root resolution ---------------------------------------------------
@@ -53,13 +51,94 @@ graphify_resolve_scan_root() {
         [ "$_sr" = "null" ] && _sr=""
     fi
     [ -z "$_sr" ] && _sr="/c/Repositories"
-    # Convert Windows-style path (C:\foo\bar or C:/foo) to Git Bash (/c/foo/bar)
-    case "$_sr" in
-        [A-Za-z]:\\*|[A-Za-z]:/*)
-            _sr=$(echo "$_sr" | sed 's|\\|/|g; s|^\([A-Za-z]\):|/\L\1|')
+    graphify_bash_path "$_sr"
+}
+
+# --- which workspace directory does this checkout feed? ---------------------
+# graphify_reincluded <ignore-file> <name>
+#   True when the ignore file holds the top-level re-include "!<name>/"
+#   (case-insensitive); echoes the name as the file spells it.
+graphify_reincluded() {
+    _gri=$(tr -d '\r' < "$1" 2>/dev/null | grep -i -x -F -m1 -- "!$2/") || return 1
+    _gri=${_gri#!}
+    echo "${_gri%/}"
+}
+
+# graphify_workspace_target <scan_root>
+#   Classifies the checkout git is running in. Echoes one of:
+#     index <name>    the checkout is <scan_root>/<name> and .graphifyignore
+#                     re-includes <name>/, either as a canonical repo or as a
+#                     worktree in the managed block. Its files are indexed as
+#                     <name>/<path>.
+#     refresh <name>  a linked worktree on a branch, directly under the scan
+#                     root, whose canonical repo is re-included but which is
+#                     not in the managed block. Its files are not indexed, but
+#                     this activity may make it the repo's most recent
+#                     worktree, so the managed list should be regenerated.
+#   and nothing for any other checkout: repos outside the workspace,
+#   worktrees nested in a repo or a container folder, detached worktrees.
+#
+#   Paths stay keyed by the directory the change happened in. Mapping a
+#   worktree to its canonical repo's name would re-index the canonical's own,
+#   unchanged copy of each file and never the worktree's.
+graphify_workspace_target() {
+    _gwt_root="$1"
+    _gwt_ignore="$_gwt_root/.graphifyignore"
+    [ -f "$_gwt_ignore" ] || return 0
+    _gwt_rp=$(git rev-parse --path-format=absolute --show-toplevel --git-dir --git-common-dir 2>/dev/null) || return 0
+    { read -r _gwt_top; read -r _gwt_gd; read -r _gwt_cd; } <<EOF
+$_gwt_rp
+EOF
+    [ -n "$_gwt_top" ] && [ -n "$_gwt_cd" ] || return 0
+    graphify_same_dir "$(dirname "$_gwt_top")" "$_gwt_root" || return 0
+    _gwt_name=$(basename "$_gwt_top")
+    if _gwt_entry=$(graphify_reincluded "$_gwt_ignore" "$_gwt_name"); then
+        echo "index $_gwt_entry"
+        return 0
+    fi
+    # The rest is a cheap pre-filter; graphify-worktree-list.py applies the
+    # full selection rule when the refresh runs.
+    [ "$_gwt_gd" != "$_gwt_cd" ] || return 0              # not a linked worktree
+    git symbolic-ref -q HEAD >/dev/null 2>&1 || return 0   # detached HEAD
+    case "$_gwt_cd" in */.git) _gwt_canon=${_gwt_cd%/.git} ;; *) return 0 ;; esac
+    graphify_same_dir "$(dirname "$_gwt_canon")" "$_gwt_root" || return 0
+    graphify_reincluded "$_gwt_ignore" "$(basename "$_gwt_canon")" >/dev/null || return 0
+    echo "refresh $_gwt_name"
+}
+
+# graphify_index_changes <label> <changed-newline-list>
+#   Feeds the changed files of the checkout git is running in to the workspace
+#   graph. <changed> holds repo-relative paths; <label> names the event in the
+#   terminal message. An empty change set still refreshes the managed
+#   worktree list for an unlisted worktree (a newly added one, for example).
+graphify_index_changes() {
+    _gic_label="$1"
+    _gic_changed="$2"
+    _gic_root=$(graphify_resolve_scan_root)
+    # No graph yet: the initial build is a manual one-shot.
+    [ -d "$_gic_root/graphify-out" ] || return 0
+    _gic_target=$(graphify_workspace_target "$_gic_root")
+    case "$_gic_target" in
+        "index "*) _gic_name=${_gic_target#index } ;;
+        "refresh "*)
+            graphify_launch_rebuild "" "$_gic_root"
+            return 0
             ;;
+        *) return 0 ;;
     esac
-    echo "$_sr"
+    # Make the paths workspace-relative, and drop graphify-out/: it holds this
+    # tool's own output, and indexing it would feed the graph back into itself.
+    _gic_paths=$(printf '%s\n' "$_gic_changed" |
+        awk -v p="$_gic_name/" 'NF && $0 !~ /^graphify-out\// { print p $0 }')
+    [ -n "$_gic_paths" ] || return 0
+    # Only announce on a terminal. Git hooks inherit the caller's stdout, so when
+    # an agent runs git this line lands inside an unrelated tool result - one
+    # session collected 104 copies, up to 11 in a single result. The rebuild is
+    # still logged.
+    if [ -t 1 ]; then
+        echo "[graphify-workspace] $_gic_name ($_gic_label): launching background rebuild (log: ${HOME}/.cache/graphify-workspace-rebuild.log)"
+    fi
+    graphify_launch_rebuild "$_gic_paths" "$_gic_root"
 }
 
 # --- python detection -------------------------------------------------------
@@ -311,6 +390,13 @@ graphify_with_lock() {
                 _gwl_n=$(printf '%s\n' "$_gwl_filtered" | wc -l | tr -d ' ')
             fi
         fi
+        # A changed worktree list needs an incremental pass (see
+        # graphify-workspace-rebuild.py). graphify's own .pending_incremental
+        # marker gets one from the current holder's late-drain loop; queued
+        # paths alone would only re-extract those files.
+        if [ -f "$_gwl_out/.worktree_list_changed" ]; then
+            : > "$_gwl_out/.pending_incremental" 2>/dev/null || true
+        fi
         echo "[graphify-workspace] rebuild lock busy after ${_gwl_wait}s; queued ${_gwl_n} change(s) to .pending_changes"
         trap - EXIT INT TERM HUP
         return 0
@@ -389,14 +475,21 @@ graphify_queue_pending() {
 }
 
 # --- launch a detached, LOCKED workspace rebuild ----------------------------
-# Args: $1 = newline-separated workspace-relative changed paths
+# Args: $1 = newline-separated workspace-relative changed paths; may be empty
+#            when the caller only wants the managed worktree list refreshed
 #       $2 = workspace root (git-bash path)
-# Returns immediately; the rebuild runs in the background under the lock.
+# Returns immediately. In the background it first regenerates the managed
+# worktree list, then rebuilds under the lock if there are changed paths or
+# the list changed. graphify-workspace-rebuild.py decides the rebuild mode.
 #
 # Refuses to launch at all if the mutex cannot be guaranteed. An unlocked
 # rebuild is worse than no rebuild: two concurrent writers share one temp path
 # and promote torn bytes, which is what reduced the workspace graph from
 # 154,463 nodes to 753.
+#
+# Env: GRAPHIFY_REBUILD_MODE  auto (default) | incremental | full, passed to
+#                             graphify-workspace-rebuild.py; set it to run a
+#                             manual rebuild through this same locked path.
 graphify_launch_rebuild() {
     _changed="$1"
     _ws="$2"
@@ -408,8 +501,8 @@ graphify_launch_rebuild() {
 
     # A deferred rebuild is recoverable; a dropped one is not. This used to be
     # `|| return 0`, which reported success, logged nothing, and discarded the
-    # change set — the graph then went stale with no error anywhere. Mirror the
-    # abort-and-queue path below instead.
+    # change set — the graph then went stale with no error anywhere. Queue the
+    # change set and say so instead.
     #
     # Not hypothetical: detection leans on a hardcoded uv tool path, and its
     # fallbacks do not work here (python3 is a Windows Store stub; bare python
@@ -417,62 +510,60 @@ graphify_launch_rebuild() {
     # otherwise turn every hook in every repo into a silent no-op.
     _py=$(graphify_detect_python) || _py=""
     if [ -z "$_py" ]; then
-        _msg="[graphify-workspace] ABORT: no python that can 'import graphify'; refusing to rebuild"
-        if _n=$(graphify_queue_pending "$_ws" "$_changed"); then
-            _msg="$_msg; queued ${_n} change(s) to .pending_changes"
-        else
-            _msg="$_msg; COULD NOT QUEUE the change set — these files will stay stale in the graph until the next rebuild that touches them"
-        fi
-        echo "$_msg" >> "$_log" 2>/dev/null || true
-        echo "$_msg" >&2
+        _graphify_abort_launch "$_ws" "$_changed" \
+            "no python that can 'import graphify'; refusing to rebuild"
         return 1
     fi
 
     _lib=$(graphify_resolve_lib) || _lib=""
     if [ -z "$_lib" ]; then
-        _msg="[graphify-workspace] ABORT: no readable graphify-hook-lib.sh (GRAPHIFY_HOOK_LIB='${GRAPHIFY_HOOK_LIB:-unset}', cwd='$(pwd)'); refusing to rebuild without the mutex"
-        if _n=$(graphify_queue_pending "$_ws" "$_changed"); then
-            _msg="$_msg; queued ${_n} change(s) to .pending_changes"
-        else
-            _msg="$_msg; COULD NOT QUEUE the change set — these files will stay stale in the graph until the next rebuild that touches them"
-        fi
-        echo "$_msg" >> "$_log" 2>/dev/null || true
-        echo "$_msg" >&2
+        _graphify_abort_launch "$_ws" "$_changed" \
+            "no readable graphify-hook-lib.sh (GRAPHIFY_HOOK_LIB='${GRAPHIFY_HOOK_LIB:-unset}', cwd='$(pwd)'); refusing to rebuild without the mutex"
         return 1
     fi
+
+    # Both helpers are installed next to the lib.
+    _bin=$(dirname "$_lib")
+    if [ ! -r "$_bin/graphify-workspace-rebuild.py" ]; then
+        _graphify_abort_launch "$_ws" "$_changed" \
+            "no readable $_bin/graphify-workspace-rebuild.py; refusing to rebuild"
+        return 1
+    fi
+    # The worktree list is optional: without the regenerator the rebuild still
+    # runs, with the list as it stands.
+    _regen="$_bin/graphify-worktree-list.py"
+    [ -r "$_regen" ] || _regen=""
 
     # Export for the backgrounded subshell.
     GRAPHIFY_CHANGED="$_changed" \
     GRAPHIFY_WORKSPACE_PATH="$_ws" \
     GRAPHIFY_PY="$_py" \
     GRAPHIFY_LIB="$_lib" \
+    GRAPHIFY_REGEN="$_regen" \
+    GRAPHIFY_REBUILD_PY="$_bin/graphify-workspace-rebuild.py" \
     nohup sh -c '
+        # Regenerate the managed worktree list before every rebuild. git has
+        # no hook for `git worktree remove`, so this is also where deleted
+        # worktrees drop out. The write is atomic and gives the same bytes for
+        # the same repos, so it runs outside the mutex; a change leaves the
+        # graphify-out/.worktree_list_changed marker for the rebuild below.
+        if [ -n "$GRAPHIFY_REGEN" ]; then
+            "$GRAPHIFY_PY" -I -X utf8 "$GRAPHIFY_REGEN" --write --quiet \
+                --scan-root "$GRAPHIFY_WORKSPACE_PATH" ||
+                echo "[graphify-workspace] worktree list refresh failed; rebuilding with the list as it stands"
+        fi
+        if [ -z "$GRAPHIFY_CHANGED" ] &&
+           [ "${GRAPHIFY_REBUILD_MODE:-auto}" = "auto" ] &&
+           [ ! -f "$GRAPHIFY_WORKSPACE_PATH/graphify-out/.worktree_list_changed" ]; then
+            exit 0
+        fi
         # Re-source the lib inside the detached shell to get graphify_with_lock.
         if [ -r "$GRAPHIFY_LIB" ]; then . "$GRAPHIFY_LIB"; fi
+        # No -I here, unlike the stdlib-only list regenerator above: graphify
+        # must import exactly as it did when graphify_detect_python chose
+        # this interpreter, PYTHONPATH and user site included.
         _run_python() {
-          "$GRAPHIFY_PY" -c "
-import os, signal, sys
-from pathlib import Path
-changed_raw = os.environ.get(\"GRAPHIFY_CHANGED\", \"\")
-workspace   = os.environ.get(\"GRAPHIFY_WORKSPACE_PATH\", \".\")
-changed = [Path(f.strip()) for f in changed_raw.strip().splitlines() if f.strip()]
-if not changed:
-    sys.exit(0)
-print(f\"[graphify-workspace] {len(changed)} file(s) changed; rebuilding workspace graph at {workspace}\")
-try:
-    os.chdir(workspace)
-    from graphify.watch import _rebuild_code, _apply_resource_limits
-    _apply_resource_limits()
-    _timeout = int(os.environ.get(\"GRAPHIFY_REBUILD_TIMEOUT\", \"600\"))
-    if _timeout > 0 and hasattr(signal, \"SIGALRM\"):
-        signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError(f\"rebuild exceeded {_timeout}s\")))
-        signal.alarm(_timeout)
-    _force = os.environ.get(\"GRAPHIFY_FORCE\", \"\").lower() in (\"1\", \"true\", \"yes\")
-    _rebuild_code(Path(\".\"), changed_paths=changed, force=_force)
-except Exception as exc:
-    print(f\"[graphify-workspace] rebuild failed: {exc}\")
-    sys.exit(1)
-"
+            "$GRAPHIFY_PY" -X utf8 "$GRAPHIFY_REBUILD_PY"
         }
         # The path was verified readable before launch, so reaching here means
         # it became unreadable in between, or sourcing failed part-way. Either
@@ -485,8 +576,9 @@ except Exception as exc:
             # stderr is one line in the log.
             echo "[graphify-workspace] ABORT: graphify_with_lock undefined after sourcing" \
                  "[$GRAPHIFY_LIB]; refusing to rebuild without the mutex" >&2
-            if [ -n "$GRAPHIFY_CHANGED" ] &&
-               mkdir -p "$GRAPHIFY_WORKSPACE_PATH/graphify-out" 2>/dev/null &&
+            if [ -z "$GRAPHIFY_CHANGED" ]; then
+                :
+            elif mkdir -p "$GRAPHIFY_WORKSPACE_PATH/graphify-out" 2>/dev/null &&
                printf "%s\n" "$GRAPHIFY_CHANGED" | sed "/^[[:space:]]*\$/d" \
                    >> "$GRAPHIFY_WORKSPACE_PATH/graphify-out/.pending_changes" 2>/dev/null; then
                 echo "[graphify-workspace] queued the change set to .pending_changes;" \
@@ -500,4 +592,20 @@ except Exception as exc:
         graphify_with_lock "$GRAPHIFY_WORKSPACE_PATH" _run_python
     ' >> "$_log" 2>&1 < /dev/null &
     disown 2>/dev/null || true
+}
+
+# _graphify_abort_launch <workspace> <changed> <reason>
+#   Logs why a rebuild was refused and queues the change set, if there is one,
+#   for the next locked rebuild to drain.
+_graphify_abort_launch() {
+    _gal_msg="[graphify-workspace] ABORT: $3"
+    if [ -z "$2" ]; then
+        :
+    elif _gal_n=$(graphify_queue_pending "$1" "$2"); then
+        _gal_msg="$_gal_msg; queued ${_gal_n} change(s) to .pending_changes"
+    else
+        _gal_msg="$_gal_msg; COULD NOT QUEUE the change set — these files will stay stale in the graph until the next rebuild that touches them"
+    fi
+    echo "$_gal_msg" >> "${HOME}/.cache/graphify-workspace-rebuild.log" 2>/dev/null || true
+    echo "$_gal_msg" >&2
 }

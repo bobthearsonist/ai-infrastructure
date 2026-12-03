@@ -39,6 +39,9 @@
 # cross-repo questions from a single-repo index. The hooks' changed-set filter
 # does not prevent it -- that filters what is reported, not what is scanned.
 **/graphify-out/
+# Editor local-history snapshots (the VS Code Local History extension writes
+# timestamped copies of every saved file); indexed, they duplicate real code.
+**/.history/
 **/node_modules/
 **/bin/
 **/obj/

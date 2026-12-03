@@ -6,11 +6,11 @@
 #
 # Workspace location: read from ~/ai/local.yaml graphify.scan_root
 #   (typically a symlink/junction directory; falls back to /c/Repositories)
-# Source-of-truth path: ~/.local/bin/graphify-workspace-hook.sh
-# Installed across all Profisee canonical repos as post-commit + post-checkout.
+# Installed in ~/.local/bin; the shared dispatcher in ~/.local/bin/githooks
+# runs it for post-commit and post-checkout in every repo.
 #
-# Shared logic (base-repo-name, lock, python detect, rebuild launch) lives in
-# graphify-hook-lib.sh, installed as a sibling copy in .git/hooks/.
+# Shared logic (which checkout feeds which workspace path, lock, python
+# detect, rebuild launch) lives in graphify-hook-lib.sh next to this file.
 
 export PYTHONHASHSEED=0
 
@@ -59,53 +59,32 @@ if [ "$HOOK_ROLE" = "post-checkout" ]; then
     if [ "$CHECKOUT_BRANCH_SWITCH" != "1" ]; then
         exit 0
     fi
-    # Diff the two HEADs: that is exactly the set of files the checkout wrote to
-    # or removed from the working tree. HEAD~1..HEAD would instead describe the
-    # newest commit on the branch just entered, which has nothing to do with what
-    # moved on disk — the files that actually changed would never be reindexed and
-    # the graph would silently drift away from the tree.
-    # An unborn prev-HEAD (fresh clone, `git worktree add`) makes this diff fail
-    # and yields an empty set; that is intended, initial indexing is a manual
-    # one-shot just like the missing-graphify-out case below.
-    CHANGED=$(git diff --name-only "$CHECKOUT_PREV_HEAD" "$CHECKOUT_NEW_HEAD" 2>/dev/null)
+    case "$CHECKOUT_PREV_HEAD" in
+        *[!0]*)
+            # Diff the two HEADs: that is exactly the set of files the checkout
+            # wrote to or removed from the working tree. HEAD~1..HEAD would
+            # instead describe the newest commit on the branch just entered,
+            # which has nothing to do with what moved on disk — the files that
+            # actually changed would never be reindexed and the graph would
+            # silently drift away from the tree.
+            CHANGED=$(git diff --name-only "$CHECKOUT_PREV_HEAD" "$CHECKOUT_NEW_HEAD" 2>/dev/null)
+            [ -z "$CHANGED" ] && exit 0
+            ;;
+        *)
+            # An all-zero prev-HEAD means the checkout was just created: `git
+            # worktree add` or a fresh clone. There is no diff to index, but a
+            # new worktree becomes its repo's most recently active one, so the
+            # empty change set still asks for the managed worktree list to be
+            # regenerated (graphify_index_changes does that for an unlisted
+            # worktree). A fresh clone's initial indexing stays a manual
+            # one-shot.
+            CHANGED=""
+            ;;
+    esac
 else
     CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git diff --name-only HEAD 2>/dev/null)
-fi
-[ -z "$CHANGED" ] && exit 0
-
-# Canonical repo name (worktree-safe): common-git-dir parent, NOT worktree toplevel.
-REPO_NAME=$(graphify_base_repo_name)
-[ -z "$REPO_NAME" ] && exit 0
-
-SCAN_ROOT=$(graphify_resolve_scan_root)
-
-# No scan root? Nothing to do — skip silently
-[ ! -d "$SCAN_ROOT" ] && exit 0
-# No graph yet at scan_root/graphify-out (could be junctioned elsewhere)? Skip —
-# initial build is a manual one-shot.
-[ ! -d "$SCAN_ROOT/graphify-out" ] && exit 0
-
-WORKSPACE="$SCAN_ROOT"
-
-# Prefix each changed path with the canonical repo name so they're workspace-relative
-# (workspace graph paths look like "matching/Services.../File.cs")
-WORKSPACE_CHANGED=$(echo "$CHANGED" | sed "s|^|$REPO_NAME/|")
-
-# Filter out graphify-out/ changes to avoid rebuild loops
-_NON_GRAPH=$(echo "$WORKSPACE_CHANGED" | grep -v "^$REPO_NAME/graphify-out/" | grep -v '^graphify-out/' || true)
-[ -z "$_NON_GRAPH" ] && exit 0
-
-# Only announce on a terminal. Git hooks inherit the caller's stdout, so when an
-# agent runs git this line lands inside an unrelated tool result - one session
-# collected 104 copies, up to 11 in a single result. The rebuild is still logged.
-if [ -t 1 ]; then
-  echo "[graphify-workspace] $REPO_NAME ($HOOK_ROLE): launching background rebuild (log: ${HOME}/.cache/graphify-workspace-rebuild.log)"
+    [ -z "$CHANGED" ] && exit 0
 fi
 
-# Hand over the FILTERED set. graphify-out/ holds this tool's own output —
-# a graph.json of several hundred MB — and indexing it both wastes the
-# rebuild and feeds the graph back into itself. _NON_GRAPH was already
-# computed for the emptiness guard above but was not what got passed, so
-# the loop guard this file describes was never actually in force.
-graphify_launch_rebuild "$_NON_GRAPH" "$WORKSPACE"
+graphify_index_changes "$HOOK_ROLE" "$CHANGED"
 # graphify-workspace-hook-end

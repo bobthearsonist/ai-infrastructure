@@ -1,0 +1,296 @@
+#!/bin/sh
+# End-to-end tests for the graphify git hooks, run against scratch repos.
+#
+# Real git operations fire the shared dispatcher, which runs the hook scripts
+# from a copy of the bin folder. Nothing touches the installed hooks, the real
+# workspace or its graph: git reads an isolated global config whose hooksPath
+# is the copy, HOME points into the scratch folder (so the rebuild log does
+# too), and graphify itself is replaced by a stub that records each call.
+#
+#   Part 1 stubs graphify_launch_rebuild and checks which paths each event
+#          hands it: a worktree's commit must be indexed under the worktree's
+#          own directory, and only when the managed block lists it.
+#   Part 2 runs the real launch path (detached shell, list regenerator, rebuild
+#          lock, rebuild driver) and checks which rebuild mode each call gets.
+#
+# Usage: sh test-hooks.sh [bin-dir]     (bin-dir defaults to ../bin)
+# Needs git and a Python 3 (GRAPHIFY_TEST_PYTHON, else python, py -3, python3).
+
+set -u
+HERE=$(cd "$(dirname "$0")" && pwd)
+SRC_BIN=$(cd "${1:-$HERE/../bin}" && pwd) || exit 2
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/graphify-hooks-test.XXXXXX") || exit 2
+trap 'rm -rf "$T"' EXIT
+# git for Windows reads config paths natively; give it drive-letter paths.
+if command -v cygpath >/dev/null 2>&1; then T=$(cygpath -m "$T"); fi
+
+PASS=0
+FAIL=0
+ok()   { PASS=$((PASS + 1)); echo "  ok   $1"; }
+bad()  { FAIL=$((FAIL + 1)); echo "  FAIL $1"; }
+
+REC=$T/record
+: > "$REC"
+mkdir -p "$T/home" "$T/nohooks"
+export HOME="$T/home"
+export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+export GRAPHIFY_TEST_RECORD="$REC"
+unset GRAPHIFY_SKIP_HOOK GRAPHIFY_REBUILD_MODE GRAPHIFY_WORKTREE_MAX_AGE_DAYS || true
+
+g() { git "$@" >> "$T/git.log" 2>&1 || { echo "git $* failed; see below"; cat "$T/git.log"; exit 2; }; }
+# commit_file <repo> <path> [content]
+commit_file() {
+    mkdir -p "$(dirname "$1/$2")"
+    echo "${3:-x}" > "$1/$2"
+    g -C "$1" add -- "$2"
+    g -C "$1" commit -q -m "add $2"
+}
+write_config() {
+    cat > "$GIT_CONFIG_GLOBAL" <<EOF
+[core]
+	hooksPath = $1
+[user]
+	name = test
+	email = test@example.invalid
+[init]
+	defaultBranch = main
+[advice]
+	detachedHead = false
+EOF
+}
+take_record() { cat "$REC"; : > "$REC"; }
+# expect <description> <expected record>
+expect() {
+    _got=$(take_record)
+    if [ "$_got" = "$2" ]; then
+        ok "$1"
+    else
+        bad "$1"
+        printf '       expected: %s\n       got:      %s\n' "$(echo "$2" | tr '\n' '|')" "$(echo "$_got" | tr '\n' '|')"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+echo "Part 1: which paths each event indexes"
+
+BIN=$T/bin1
+mkdir -p "$BIN"
+cp -R "$SRC_BIN/." "$BIN/"
+cat >> "$BIN/graphify-hook-lib.sh" <<'EOF'
+
+# --- test stub: record the launch instead of rebuilding ---
+graphify_launch_rebuild() {
+    echo "LAUNCH" >> "$GRAPHIFY_TEST_RECORD"
+    printf '%s\n' "$1" | sed '/^$/d; s/^/ /' >> "$GRAPHIFY_TEST_RECORD"
+}
+EOF
+write_config "$BIN/githooks"
+export GRAPHIFY_HOOK_BIN="$BIN"
+
+WS=$T/ws1
+export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
+mkdir -p "$WS/graphify-out"
+cat > "$WS/.graphifyignore" <<'EOF'
+*/
+!alpha/
+!other-allowlisted/
+# --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
+!alpha-listed/
+# --- END managed worktrees ---
+EOF
+g init -q "$WS/alpha"
+commit_file "$WS/alpha" README.md
+g -C "$WS/alpha" worktree add -q -b listed "$WS/alpha-listed"
+g -C "$WS/alpha" worktree add -q -b unlisted "$WS/alpha-unlisted"
+g -C "$WS/alpha" worktree add -q --detach "$WS/alpha-detached"
+mkdir -p "$WS/alpha/.claude/worktrees"
+g -C "$WS/alpha" worktree add -q -b nested "$WS/alpha/.claude/worktrees/n"
+g init -q "$WS/other"
+commit_file "$WS/other" README.md
+mkdir -p "$T/elsewhere"
+g init -q "$T/elsewhere/alpha"
+commit_file "$T/elsewhere/alpha" README.md
+: > "$REC"
+
+commit_file "$WS/alpha" src/A.cs
+expect "commit in the canonical repo indexes alpha/<path>" "LAUNCH
+ alpha/src/A.cs"
+
+commit_file "$WS/alpha-listed" src/B.cs
+expect "commit in a listed worktree indexes the worktree's own path" "LAUNCH
+ alpha-listed/src/B.cs"
+
+commit_file "$WS/alpha-unlisted" src/C.cs
+expect "commit in an unlisted worktree only refreshes the list" "LAUNCH"
+
+commit_file "$WS/alpha-detached" src/D.cs
+expect "commit in a detached worktree does nothing" ""
+
+commit_file "$WS/alpha/.claude/worktrees/n" src/E.cs
+expect "commit in a worktree nested in the repo does nothing" ""
+
+commit_file "$WS/other" src/F.cs
+expect "commit in a repo the allowlist does not include does nothing" ""
+
+commit_file "$T/elsewhere/alpha" src/G.cs
+expect "commit in a same-named repo outside the scan root does nothing" ""
+
+g -C "$WS/alpha" worktree add -q -b fresh "$WS/alpha-fresh"
+expect "git worktree add refreshes the list" "LAUNCH"
+
+g -C "$WS/alpha" worktree add -q --detach "$WS/alpha-fresh-detached"
+expect "git worktree add --detach does nothing" ""
+
+g -C "$WS/alpha-listed" checkout -q -b side
+commit_file "$WS/alpha-listed" src/H.cs
+: > "$REC"
+g -C "$WS/alpha-listed" checkout -q listed
+expect "branch switch in a listed worktree indexes the files it moved" "LAUNCH
+ alpha-listed/src/H.cs"
+
+g -C "$WS/alpha-listed" merge -q --ff-only side
+expect "merge in a listed worktree indexes the merged files" "LAUNCH
+ alpha-listed/src/H.cs"
+
+echo y >> "$WS/alpha/src/A.cs"
+g -C "$WS/alpha" commit -q -a --amend --no-edit
+expect "amend in the canonical repo indexes it from post-commit and post-rewrite" "LAUNCH
+ alpha/src/A.cs
+LAUNCH
+ alpha/src/A.cs"
+
+commit_file "$WS/alpha" graphify-out/graph.json '{}'
+expect "changes under graphify-out/ are never indexed" ""
+
+export GRAPHIFY_SKIP_HOOK=1
+commit_file "$WS/alpha" src/I.cs
+unset GRAPHIFY_SKIP_HOOK
+expect "GRAPHIFY_SKIP_HOOK=1 skips the hook" ""
+
+mv "$WS/graphify-out" "$WS/graphify-out.off"
+commit_file "$WS/alpha" src/J.cs
+mv "$WS/graphify-out.off" "$WS/graphify-out"
+expect "no graphify-out under the scan root means no graph to update" ""
+
+# ---------------------------------------------------------------------------
+echo "Part 2: the launch path, list refresh and rebuild mode"
+
+REAL_PY=${GRAPHIFY_TEST_PYTHON:-}
+if [ -z "$REAL_PY" ]; then
+    for _c in python "py -3" python3; do
+        if $_c -c "import sys" >/dev/null 2>&1; then REAL_PY=$_c; break; fi
+    done
+fi
+if [ -z "$REAL_PY" ]; then
+    bad "no working Python for part 2 (set GRAPHIFY_TEST_PYTHON)"
+else
+    BIN=$T/bin2
+    mkdir -p "$BIN" "$T/fakepy/graphify"
+    cp -R "$SRC_BIN/." "$BIN/"
+    : > "$T/fakepy/graphify/__init__.py"
+    cat > "$T/fakepy/graphify/watch.py" <<'EOF'
+import os
+
+def _apply_resource_limits():
+    pass
+
+def _rebuild_code(watch_path, *, changed_paths=None, incremental=False,
+                  follow_symlinks=False, force=False, no_cluster=False,
+                  acquire_lock=True, block_on_lock=False):
+    if changed_paths is None:
+        mode = "incremental" if incremental else "full"
+    else:
+        mode = "paths " + ",".join(sorted(str(p).replace("\\", "/") for p in changed_paths))
+    with open(os.environ["GRAPHIFY_TEST_RECORD"], "a") as fh:
+        fh.write(f"REBUILD {mode}\n")
+    return True
+EOF
+    # A python that imports the stub graphify and notes when the list
+    # regenerator has finished, so the test knows a launch has settled.
+    cat > "$T/fakepython" <<EOF
+#!/bin/sh
+PYTHONPATH="$T/fakepy" $REAL_PY "\$@"
+rc=\$?
+case "\$*" in *graphify-worktree-list.py*) echo "REGEN rc=\$rc" >> "\$GRAPHIFY_TEST_RECORD" ;; esac
+exit \$rc
+EOF
+    chmod +x "$T/fakepython"
+    cat >> "$BIN/graphify-hook-lib.sh" <<EOF
+
+# --- test stub: use the recording python ---
+graphify_detect_python() { echo "$T/fakepython"; }
+EOF
+    # Hooks stay off in part 2; the launches below are made directly.
+    write_config "$T/nohooks"
+    export GRAPHIFY_HOOK_LIB="$BIN/graphify-hook-lib.sh"
+
+    WS=$T/ws2
+    export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
+    mkdir -p "$WS/graphify-out"
+    cat > "$WS/.graphifyignore" <<'EOF'
+*/
+!beta/
+# --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
+# --- END managed worktrees ---
+EOF
+    g init -q "$WS/beta"
+    commit_file "$WS/beta" README.md
+    g -C "$WS/beta" worktree add -q -b work "$WS/beta-work"
+    MARKER=$WS/graphify-out/.worktree_list_changed
+
+    # launch_and_wait <expected record> <changed>: launch, then wait for the
+    # detached rebuild to write the expected record (or time out).
+    launch_and_wait() {
+        (. "$GRAPHIFY_HOOK_LIB" && graphify_launch_rebuild "$2" "$(graphify_resolve_scan_root)")
+        _i=0
+        while [ "$_i" -lt 120 ]; do
+            [ "$(cat "$REC")" = "$1" ] && [ ! -d "$WS/graphify-out/.rebuild.lock.d" ] && break
+            sleep 0.5
+            _i=$((_i + 1))
+        done
+        sleep 3
+    }
+
+    launch_and_wait "REGEN rc=0
+REBUILD incremental" ""
+    expect "a new worktree enters the list and gets an incremental rebuild" "REGEN rc=0
+REBUILD incremental"
+    if grep -qx '!beta-work/' "$WS/.graphifyignore"; then ok "the managed block lists beta-work"
+    else bad "the managed block lists beta-work"; fi
+    if [ ! -f "$MARKER" ]; then ok "the rebuild cleared the list-change marker"
+    else bad "the rebuild cleared the list-change marker"; fi
+
+    launch_and_wait "REGEN rc=0" ""
+    expect "an unchanged list with nothing to index does not rebuild" "REGEN rc=0"
+
+    launch_and_wait "REGEN rc=0
+REBUILD paths beta-work/src/K.cs" "beta-work/src/K.cs"
+    expect "changed paths with an unchanged list rebuild just those paths" "REGEN rc=0
+REBUILD paths beta-work/src/K.cs"
+
+    g -C "$WS/beta" worktree remove --force "$WS/beta-work"
+    launch_and_wait "REGEN rc=0
+REBUILD incremental" "beta/src/L.cs"
+    expect "a removed worktree leaves the list through an incremental rebuild" "REGEN rc=0
+REBUILD incremental"
+    if grep -q '^!beta-work/' "$WS/.graphifyignore"; then bad "the managed block dropped beta-work"
+    else ok "the managed block dropped beta-work"; fi
+
+    export GRAPHIFY_REBUILD_MODE=full
+    launch_and_wait "REGEN rc=0
+REBUILD full" ""
+    unset GRAPHIFY_REBUILD_MODE
+    expect "GRAPHIFY_REBUILD_MODE=full runs a full rebuild through the same path" "REGEN rc=0
+REBUILD full"
+
+    if grep -q "graphify-workspace" "$HOME/.cache/graphify-workspace-rebuild.log" 2>/dev/null; then
+        ok "rebuild output went to the scratch log"
+    else
+        bad "rebuild output went to the scratch log"
+    fi
+fi
+
+echo
+echo "$PASS passed, $FAIL failed"
+[ "$FAIL" -eq 0 ]
