@@ -228,7 +228,7 @@ Nothing is written into the repo. Worktrees share their repo's config, so they a
 
 #### g. Initial build
 
-The hooks only update an existing graph, and do nothing until `<scan_root>/graphify-out/` exists. Build the first one with graphify's own update command. It runs the same AST-only rebuild the hooks use, needs no LLM key, and builds everything when there is no graph yet:
+The hooks only update an existing graph, and do nothing until `<scan_root>/graphify-out/graph.json` exists. (They test the file, not the folder, because `graphify-out` may be a junction that always exists. A hook rebuild with no graph would write a graph of just the files a commit touched, while graphify records the whole scan in its manifest, and a later `graphify update` would then find nothing to do.) Build the first one with graphify's own update command. It runs the same AST-only rebuild the hooks use, needs no LLM key, and builds everything when there is no graph yet:
 
 ```bash
 graphify update <scan_root>
