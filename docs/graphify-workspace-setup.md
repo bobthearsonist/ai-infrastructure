@@ -4,7 +4,7 @@
 >
 > Companion to [code-intelligence-for-ai-agents.md](./code-intelligence-for-ai-agents.md) (which surveys the problem space and design alternatives). This doc is the **how**, that one is the **why**.
 >
-> Last updated: 2026-06-02
+> Last updated: 2026-12-03
 
 ---
 
@@ -151,7 +151,7 @@ Two questions:
 1. **Which repos talk to each other?** Group those — they become your *coupled cluster*. Example: a microservice product where services share NuGet packages or call each other over HTTP.
 2. **Which repos are standalone?** Each gets its own per-repo graph.
 
-Worktrees are usually NOT separately useful — they share `.git` with their parent and contain near-identical code on different branches. Skip them.
+Leave worktrees out of the allowlist you write. A generated block adds each repo's most recently active worktree (see [Worktrees](#worktrees)).
 
 ### Step 2 — Set up the coupled cluster (workspace pattern)
 
@@ -218,7 +218,13 @@ ls -la <scan_root>/graphify-out      # should show -> <output_dir>
 
 #### f. Install the workspace hook in each coupled repo
 
-Copy the hook script (`graphify-workspace-hook.sh` — see below) into `<repo>/.git/hooks/post-commit` and `<repo>/.git/hooks/post-checkout` for each repo in the cluster. For Husky-using repos, install at `<repo>/.husky/post-commit` and `.../post-checkout` instead.
+Install the hook scripts with `sh scripts/graphify/install.sh` (see [The scripts](#the-scripts)), then point each coupled repo at the shared dispatcher:
+
+```bash
+git -C <repo> config core.hooksPath ~/.local/bin/githooks
+```
+
+Nothing is written into the repo. Worktrees share their repo's config, so they are covered too. A Husky repo keeps its own hooks: the dispatcher runs `<repo>/.husky/<event>` after the graphify hook, skipping any `.husky` file that is itself an old graphify hook copy.
 
 #### g. Initial build
 
@@ -254,28 +260,88 @@ Add `graphify-out/` to the repo's `.gitignore` so graph artifacts don't get trac
 
 ## The scripts
 
-Both scripts go in `~/.local/bin/` (or wherever your `$PATH` points):
-
 ### Hook scripts (workspace pattern)
 
-Four event hooks share one library, all in `~/.local/bin/` and installed as **copies** into each coupled repo's `.git/hooks/`:
+The source is [`scripts/graphify/`](../scripts/graphify/) in this repo. Edit them there and install; the copies in `~/.local/bin/` are install output.
 
-- `graphify-workspace-hook.sh` — post-commit + post-checkout
-- `graphify-post-merge-hook.sh` — post-merge (catches `git pull`; diffs `ORIG_HEAD..HEAD`, not `HEAD~1..HEAD`, so multi-commit pulls aren't truncated to the last commit)
-- `graphify-post-rewrite-hook.sh` — post-rewrite (rebase / `commit --amend`)
-- `graphify-hook-lib.sh` — shared POSIX-sh library sourced by the three event hooks
+| File | Role |
+|---|---|
+| `bin/githooks/graphify-hook-dispatch.source` | Shared dispatcher. Installed to `~/.local/bin/githooks/` under each event name it serves; repos opt in by pointing `core.hooksPath` there. It runs the graphify hook for the event, then the repo's `<common-git-dir>/hooks/<event>.d/*`, then its `.husky/<event>`. |
+| `bin/graphify-workspace-hook.sh` | post-commit and post-checkout |
+| `bin/graphify-post-merge-hook.sh` | post-merge (catches `git pull`; diffs `ORIG_HEAD..HEAD`, so a multi-commit pull is not cut to its last commit) |
+| `bin/graphify-post-rewrite-hook.sh` | post-rewrite (rebase, `commit --amend`) |
+| `bin/graphify-hook-lib.sh` | Shared POSIX-sh library: scan-root lookup, which checkout feeds which workspace path, the rebuild lock, the detached launch |
+| `bin/graphify-worktree-list.py` | Regenerates the managed worktree block of the workspace `.graphifyignore` (see [Worktrees](#worktrees)) |
+| `bin/graphify-workspace-rebuild.py` | The rebuild itself, run under the lock; calls graphify's internal `_rebuild_code` |
+| `workspace.graphifyignore` | The workspace allowlist. Install renders it to `<scan_root>/.graphifyignore`, with the managed block generated for the machine |
+| `install.sh` | Copies the above into place |
+| `tests/` | `test-hooks.sh` (real git operations against scratch repos) and `test_worktree_list.py` |
 
-They call graphify's internal `_rebuild_code` against the **workspace scan_root** (not the calling repo) and prefix changed paths with the canonical repo name so they're workspace-relative.
+Install, after a dry run that prints every file it would change and the allowlist diff:
 
-Key behaviors (in the lib):
-- Derives the **canonical** repo name from `git rev-parse --git-common-dir`'s parent (worktree-safe), so changed paths prefix correctly for the workspace graph
-- Reads `scan_root` from `~/ai/local.yaml` via `yq` (fallback `/c/Repositories`)
-- Skips during rebase/merge/cherry-pick; honors `GRAPHIFY_SKIP_HOOK=1`
-- Detects the uv-installed graphifyy Python
-- Detached background rebuild under an mkdir lock (serializes the shared-graph write); `git commit` returns immediately
-- Logs to `~/.cache/graphify-workspace-rebuild.log`
+```bash
+sh scripts/graphify/install.sh --dry-run
+sh scripts/graphify/install.sh
+```
 
-Source-of-truth is `~/.local/bin/`; re-deploy the copies with `graphify-hooks-rollout.sh`.
+Each replaced file is first copied to `~/.cache/graphify-install-backup/<time>/`. `--bin DIR` installs somewhere other than `~/.local/bin`, `--scan-root DIR` renders another workspace's allowlist, and `--no-ignore` leaves the allowlist alone. Files are copied rather than linked because Windows symlinks need admin rights or Developer Mode.
+
+Key behaviors:
+
+- Changed paths are keyed by the directory the change happened in: `platform/...` for the canonical clone, `platform-my-feature/...` for a worktree. A checkout is indexed only when `.graphifyignore` re-includes its directory; anything else launches nothing.
+- Reads `scan_root` from `~/ai/local.yaml` via `yq` (fallback `/c/Repositories`).
+- Skips during rebase, merge and cherry-pick; honours `GRAPHIFY_SKIP_HOOK=1`.
+- Detects the uv-installed graphifyy Python.
+- Rebuilds run detached, so `git commit` returns at once. Output goes to `~/.cache/graphify-workspace-rebuild.log`.
+
+### Rebuild locking
+
+Each hook launches a detached shell that:
+
+1. Regenerates the worktree list (outside the lock; the write is atomic and idempotent).
+2. Takes the workspace mutex: an atomic `mkdir` of `graphify-out/.rebuild.lock.d` holding `pid` and a `ts` heartbeat refreshed every 30 s. A holder that has died, or stayed silent for `GRAPHIFY_LOCK_TTL` (3600 s), is taken over.
+3. Waits up to `GRAPHIFY_LOCK_WAIT` (120 s). If the lock stays busy it appends its paths to `graphify-out/.pending_changes` (and touches `.pending_incremental` when the worktree list changed) and exits.
+4. Runs `graphify-workspace-rebuild.py`, which calls `_rebuild_code`. graphify takes its own lock (`graphify-out/.rebuild.lock`), merges `.pending_changes` into the pass, and afterwards drains anything queued meanwhile, up to 20 more passes.
+
+So concurrent commits are combined, never run in parallel, and never dropped.
+
+To run a manual rebuild through the same path, so it queues behind a running hook rebuild instead of racing it:
+
+```bash
+GRAPHIFY_REBUILD_MODE=full sh -c '. ~/.local/bin/graphify-hook-lib.sh && graphify_launch_rebuild "" "$(graphify_resolve_scan_root)"'
+```
+
+`GRAPHIFY_REBUILD_MODE=incremental` re-extracts only what differs from graphify's manifest. Progress is in the rebuild log; the run is over when `graphify-out/.rebuild.lock.d` is gone.
+
+To stop hook rebuilds, set `GRAPHIFY_SKIP_HOOK=1` in the environment git runs in. It works per process, so it has to be set before an editor or agent session starts. To stop them everywhere at once, unset `core.hooksPath` in the repos (this also stops the Husky passthrough).
+
+### Worktrees
+
+Worktrees are flat siblings of their clone (`platform-my-feature/` next to `platform/`), so the hand-written allowlist does not match them. A generated block at the end of `.graphifyignore`, between the `BEGIN managed worktrees` and `END managed worktrees` markers, re-includes **one worktree per canonical repo**: its most recently active one. Branch work is then extracted in the same pass as the canonical clones, so an agent in a listed worktree sees its own branch, and edges form between in-progress branches in different repos.
+
+`graphify-worktree-list.py` writes the block. For each canonical repo the allowlist re-includes, it considers the repo's linked worktrees (from `git worktree list`) and picks the most recently active one that:
+
+- sits directly under the scan root. A `!name/` re-include can only name a top-level directory, so worktrees nested in a repo (`matching/.claude/worktrees/...`) or in a container folder (`aspire-latest/platform`) never qualify.
+- is on a branch. Detached worktrees hold review checkouts, test fleets and mid-rebase states, and fleets are created in batches that would all look equally fresh.
+- still exists, and was active in the last 14 days (`--max-age-days`, or `GRAPHIFY_WORKTREE_MAX_AGE_DAYS`).
+
+Activity is the time of the last entry in the worktree's HEAD reflog, which every commit, checkout, reset, merge and rebase appends to. File modification times are no use here: `git gc` rewrites the reflogs of every worktree of a repo at once, a commit never touches the worktree's `HEAD` file, and `git status` touches the index of any worktree an editor has open.
+
+When it runs:
+
+- At the start of every hook-launched rebuild. git has no hook for `git worktree remove`, so this is also where removed worktrees drop out.
+- On `git worktree add`, from post-checkout.
+- On a commit, checkout, merge or rewrite in a worktree that is on a branch but not listed; that activity may make it its repo's most recent worktree. Its files are indexed only once the block lists it.
+
+When the block changes, the script first writes `graphify-out/.worktree_list_changed`. The next rebuild sees it and runs graphify's incremental mode, which extracts a newly listed worktree in full and evicts a dropped one. An ordinary hook rebuild re-extracts only the files a commit touched, which would never bring in the rest of a new worktree.
+
+To see what it would write, and why, without changing anything:
+
+```bash
+python ~/.local/bin/graphify-worktree-list.py --explain
+```
+
+`--write` rewrites the block, and does nothing when the result is unchanged. Edit the rest of the allowlist in `scripts/graphify/workspace.graphifyignore` and install it; do not hand-edit the block.
 
 ### `graphify-ast-build.py` (initial builds, AST-only)
 
@@ -353,7 +419,7 @@ end note
 
 **Per-repo hook + workspace hook in same repo = double rebuild.** If a repo is in BOTH a coupled cluster and you accidentally run `graphify hook install`, you'd have two competing hooks. Audit `.git/hooks/post-commit` before installing.
 
-**Worktree inheritance.** Git worktrees inherit `.git/hooks/`, so hooks installed on the canonical repo automatically apply to all its worktrees. Husky-based repos may differ — `.husky/` is in the working tree.
+**Worktree inheritance.** Worktrees share their repo's config, so a repo-level `core.hooksPath` covers all of them. A worktree's commits reach the graph only while the managed block lists it. `.husky/` is in the working tree, so a Husky repo's worktrees run whatever their own checkout holds.
 
 **Polluting the source tree.** The default graphify behavior writes `graphify-out/` inside the directory it scans. For workspace mode at a generic `scan_root`, that means graph artifacts land alongside your source code. The junction trick documented here is the workaround — point a stable name at a separate location.
 
