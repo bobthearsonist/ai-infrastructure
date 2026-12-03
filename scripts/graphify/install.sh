@@ -14,7 +14,8 @@
 # 1. Copies bin/* to DIR, and bin/githooks/graphify-hook-dispatch.source to
 #    DIR/githooks under the name of every git event it serves.
 # 2. Renders <scan root>/.graphifyignore: workspace.graphifyignore outside the
-#    managed block, and the managed block regenerated for this machine.
+#    managed block, and the managed block regenerated for this machine. Hand
+#    edits to the live file outside the block are replaced, and it says so.
 #
 # Every file it replaces is first copied to
 # ~/.cache/graphify-install-backup/<time>/. Files are copied, not linked:
@@ -112,6 +113,18 @@ if [ "$IGNORE" = 1 ]; then
     fi
     REGEN=$(native "$HERE/bin/graphify-worktree-list.py")
     TEMPLATE=$(native "$HERE/workspace.graphifyignore")
+
+    # Everything outside the managed block comes from the template, so a hand
+    # edit made to the live file there does not survive an install. Say so
+    # before it happens; the diff below shows the lines.
+    outside_block() {
+        tr -d '\r' < "$1" | sed '/^# --- BEGIN managed worktrees/,/^# --- END managed worktrees ---/d'
+    }
+    if [ -f "$LIVE" ] && [ "$(outside_block "$LIVE")" != "$(outside_block "$HERE/workspace.graphifyignore")" ]; then
+        if [ "$DRY" = 1 ]; then _verb="would replace"; else _verb="replaces"; fi
+        echo "  note: $LIVE differs from workspace.graphifyignore outside the managed block;"
+        echo "        install $_verb those lines with the template's (the old file is backed up)"
+    fi
 
     if [ "$DRY" = 1 ]; then
         _out=$(mktemp "${TMPDIR:-/tmp}/graphifyignore.XXXXXX")

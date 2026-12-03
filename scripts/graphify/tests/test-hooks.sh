@@ -100,6 +100,23 @@ if [ -z "$SRC_BIN" ]; then
     else
         bad "a second install changes nothing"
     fi
+    # The allowlist outside the managed block comes from the template; a dry
+    # run against a hand-edited live file must say those lines get replaced.
+    mkdir -p "$T/ws0"
+    cp "$HERE/../workspace.graphifyignore" "$T/ws0/.graphifyignore"
+    if sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run 2>&1 |
+        grep -q "outside the managed block"; then
+        bad "install says nothing about an allowlist that matches the template"
+    else
+        ok "install says nothing about an allowlist that matches the template"
+    fi
+    echo '!hand-added/' >> "$T/ws0/.graphifyignore"
+    if sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run 2>&1 |
+        grep -q "would replace those lines"; then
+        ok "install says it replaces hand edits outside the managed block"
+    else
+        bad "install says it replaces hand edits outside the managed block"
+    fi
 fi
 
 echo "Part 1: which paths each event indexes"
