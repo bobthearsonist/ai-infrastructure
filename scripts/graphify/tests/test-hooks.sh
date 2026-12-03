@@ -489,8 +489,9 @@ wait "$DEAD"
 # the first contender has just made, and at "restore" makes the lock directory
 # again without claiming it yet.
 #
-# LOCK_TEST_FAIL_STAMP=1 makes every ts write fail, and LOCK_TEST_FAIL_CLAIM=1
-# the first pid claim, as when a scanner holds the file.
+# LOCK_TEST_FAIL_STAMP=1 makes every ts write fail, LOCK_TEST_FAIL_CLAIM=1 the
+# first pid claim, and LOCK_TEST_FAIL_MV=<n> the first <n> renames of the lock
+# directory, as when a scanner holds a file.
 cat > "$T/contender.sh" <<'EOF'
 . "$LOCK_TEST_LIB"
 _gwl_test_point() {
@@ -512,6 +513,16 @@ _gwl_test_point() {
 }
 if [ -n "${LOCK_TEST_FAIL_STAMP:-}" ]; then
     _gwl_stamp_ts() { return 1; }
+fi
+if [ -n "${LOCK_TEST_FAIL_MV:-}" ]; then
+    _mv_fails=0
+    mv() {
+        if [ "$1" = "$_gwl_lock" ] && [ "$_mv_fails" -lt "$LOCK_TEST_FAIL_MV" ]; then
+            _mv_fails=$((_mv_fails + 1))
+            return 1
+        fi
+        command mv "$@"
+    }
 fi
 if [ -n "${LOCK_TEST_FAIL_CLAIM:-}" ]; then
     _real_claim=0
@@ -603,6 +614,19 @@ export LOCK_TEST_FAIL_CLAIM=1; contend ""; unset LOCK_TEST_FAIL_CLAIM
 check "a directory left with no pid by a failed claim is cleared and retaken" "RAN | no lock | graves=0"
 grep -q "lost the rebuild lock while taking it" "$T/contender.log" &&
     ok "the failed claim is logged" || bad "the failed claim is logged"
+
+rm -rf "$L"
+export LOCK_TEST_FAIL_MV=2; contend ""; unset LOCK_TEST_FAIL_MV
+check "a release rename refused twice is retried" "RAN | no lock | graves=0"
+
+# A lock its owner could not release still names that owner's pid, so it is
+# taken over as soon as the owner has exited.
+rm -rf "$L"
+export LOCK_TEST_FAIL_MV=9; contend ""; unset LOCK_TEST_FAIL_MV
+grep -q "could not release the rebuild lock" "$T/contender.log" &&
+    ok "a release that keeps failing is logged" || bad "a release that keeps failing is logged"
+contend ""
+check "the next contender takes over a lock its exited owner could not release" "RAN | no lock | graves=0"
 
 # Several real contenders against one stale lock, each holding it for a
 # second: the critical sections must never overlap, and none may be dropped.

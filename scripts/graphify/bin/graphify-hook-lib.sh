@@ -499,7 +499,23 @@ graphify_with_lock() {
         [ "$_gwl_rp" = "$_gwl_self" ] || return 0
         _gwl_test_point release
         _gwl_new_grave
-        mv "$_gwl_lock" "$_gwl_grave" 2>/dev/null || return 0
+        # Windows refuses to rename a directory while another process has a
+        # file in it open (a scanner, for one), so try again briefly. If that
+        # fails too, leave the lock as it is: it names our pid, so contenders
+        # take it over as soon as this process has exited. Deleting it by name
+        # instead could leave a directory with no pid, which reads as fresh
+        # until GRAPHIFY_LOCK_TTL.
+        _gwl_try=1
+        until mv "$_gwl_lock" "$_gwl_grave" 2>/dev/null; do
+            _gwl_read_pid "$_gwl_lock"
+            [ "$_gwl_rp" = "$_gwl_self" ] || return 0
+            if [ "$_gwl_try" -ge 3 ]; then
+                echo "[graphify-workspace] could not release the rebuild lock; it is taken over once this process has exited"
+                return 0
+            fi
+            _gwl_try=$((_gwl_try + 1))
+            sleep 1
+        done
         _gwl_read_pid "$_gwl_grave"
         if [ "$_gwl_rp" = "$_gwl_self" ] || [ -z "$_gwl_rp" ]; then
             _gwl_rmlock "$_gwl_grave"
