@@ -311,14 +311,25 @@ _gwl_rmlock() {
 
 # _gwl_restore <grave> <pid>: puts back a live owner's lock that a rename caught
 # by mistake. Not when the name has been taken again meanwhile: mv onto an
-# existing directory would move the grave inside it.
+# existing directory would move the grave inside it. The name can still be
+# taken between that test and the mv, so the put-back counts only if the lock
+# name then reads as the owner's pid.
 _gwl_restore() {
-    if [ ! -e "$_gwl_lock" ] && mv "$1" "$_gwl_lock" 2>/dev/null; then
-        echo "[graphify-workspace] rebuild lock changed hands during a rename; gave pid=$2 its lock back"
-    else
-        echo "[graphify-workspace] WARNING: renamed the live rebuild lock of pid=$2 and could not put it back; that rebuild no longer holds the mutex"
-        _gwl_rmlock "$1"
+    if [ ! -e "$_gwl_lock" ]; then
+        _gwl_test_point restore
+        if mv "$1" "$_gwl_lock" 2>/dev/null; then
+            _gwl_read_pid "$_gwl_lock"
+            if [ "$_gwl_rp" = "$2" ]; then
+                echo "[graphify-workspace] rebuild lock changed hands during a rename; gave pid=$2 its lock back"
+                return 0
+            fi
+            # Moved inside a directory a contender has just made: take it out
+            # again, or the contender's lock carries a dead copy of this one.
+            _gwl_rmlock "$_gwl_lock/${1##*/}"
+        fi
     fi
+    echo "[graphify-workspace] WARNING: renamed the live rebuild lock of pid=$2 and could not put it back; that rebuild no longer holds the mutex"
+    _gwl_rmlock "$1"
 }
 
 # _gwl_drop_unclaimed: our mkdir succeeded but our pid claim did not stick. A
@@ -341,8 +352,9 @@ _gwl_drop_unclaimed() {
 
 # Where a test makes a second contender act at the worst possible moment:
 # "stale" (a lock was just judged stale), "takeover" (its pid was re-read and
-# the rename is next), "acquired" (our mkdir succeeded; ts and pid are next)
-# and "release" (we own the lock and are about to rename it away). A no-op in
+# the rename is next), "restore" (the lock name was free and a put-back rename
+# is next), "acquired" (our mkdir succeeded; ts and pid are next) and
+# "release" (we own the lock and are about to rename it away). A no-op in
 # normal use; tests/test-hooks.sh redefines it.
 _gwl_test_point() { :; }
 
