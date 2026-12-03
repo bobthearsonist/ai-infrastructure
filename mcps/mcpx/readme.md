@@ -20,13 +20,7 @@ Everything is bound to `127.0.0.1`. The API on 9000/9443 requires the key. Metri
 
 ## Connecting Claude Code
 
-Claude Code connects natively over streamable HTTP (no `mcp-remote` bridge). The `x-lunar-consumer-tag` header selects the `claude-code` consumer in `app.yaml`. The `x-lunar-api-key` header is required (see Security below):
-
-```bash
-claude mcp add -t http -s user mcpx http://127.0.0.1:9000/mcp \
-  -H "x-lunar-consumer-tag: claude-code" \
-  -H "x-lunar-api-key: <AUTH_KEY from secrets/mcpx-auth.env>"
-```
+Claude Code connects natively over streamable HTTP (no `mcp-remote` bridge). The `x-lunar-consumer-tag` header selects the `claude-code` consumer in `app.yaml`. The `x-lunar-api-key` header is required (see Security below). Add the `~/.claude.json` entry from [clients/](../../clients/readme.md#claude-code-native-http); passing the real key to `claude mcp add -H` would leave it in the process list and shell history.
 
 A client that reports `Dynamic Client Registration rejected ... Cannot POST /register` is missing or sending the wrong key: it got a 401 and fell back to OAuth discovery. After changing a client's config, reconnect it: `/mcp` in Claude Code re-reads the entry, headers included, so no restart is needed (other clients: [Rotating the mcpx key](../../clients/readme.md#rotating-the-mcpx-key)).
 
@@ -127,7 +121,7 @@ until they are listed.
 
 ## Operational notes
 
-- **After a pull that touches `docker-compose.yml`, run `docker compose up -d`, not `restart`.** `nginx.conf`, `app.yaml` and `mcp.json` are bind-mounted and re-read on every start, but new mounts, `entrypoint` and `environment` apply only when a container is created. `restart` starts the old containers against the new files: containers created before the gateway lockdown crash-looped on the missing `mcpx-api-key.conf` include and on `AUTH_KEY is required when auth is enabled`. A service that compose no longer defines but that is still running is the sign that `up -d` was skipped.
+- **After a pull that touches `docker-compose.yml`, run `docker compose up -d --remove-orphans`, not `restart`.** `nginx.conf`, `app.yaml` and `mcp.json` are bind-mounted and re-read on every start, but new mounts, `entrypoint` and `environment` apply only when a container is created. `restart` starts the old containers against the new files: containers created before the gateway lockdown crash-looped on the missing `mcpx-api-key.conf` include and on `AUTH_KEY is required when auth is enabled`. Without `--remove-orphans`, `up -d` leaves running any service that compose no longer defines. To tell whether a container predates the compose file, compare `docker inspect -f '{{.Created}}' mcpx` with `git log -1 --format=%ci -- mcps/mcpx/docker-compose.yml`.
 - **Two-layer visibility gate.** A backend in `mcp.json` but missing from a `toolGroups` entry, OR in a group not in the consumer's `allow` list, gets **silently dropped** from `tools/list` — no error at INFO. mcpx will still log `Client connected` + `UpstreamHandler initialized count=N`, which is misleading.
 - **0.2.x → 0.4.x is a behavioral regression for permissive setups.** Older mcpx exposed everything in mcp.json. The gate is new. See memory note `reference_mcpx_permissions_gate` memory for the full diagnostic recipe.
 - **`mcpx-stdio-proxy` is a deliberate compose alias**, not the auto-generated `stdio-proxy` (which collides with agentgateway's stdio-proxy on ai-shared). See memory note `reference_mcp_router_architecture` memory.
