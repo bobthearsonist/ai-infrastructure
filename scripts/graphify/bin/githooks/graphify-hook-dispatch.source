@@ -13,7 +13,9 @@
 #
 # The file is name-driven: it is installed under each hook name it should
 # serve (post-commit, post-checkout, ...) and reads its own basename to decide
-# what to run. All copies are byte-identical, so adding an event is a copy.
+# what to run. All copies are byte-identical, so adding an event is a copy:
+# add its name to EVENTS in ai-infrastructure/scripts/graphify/install.sh,
+# which writes them.
 #
 # It dispatches, in order:
 #   1. the graphify implementation for this event, executed IN PLACE from

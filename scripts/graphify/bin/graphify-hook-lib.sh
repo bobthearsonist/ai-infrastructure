@@ -5,9 +5,11 @@
 #   - graphify-post-merge-hook.sh  (post-merge)
 #   - graphify-post-rewrite-hook.sh(post-rewrite)
 #
-# Installed in ~/.local/bin next to those hooks, graphify-worktree-list.py and
+# Source: ai-infrastructure/scripts/graphify/bin; install.sh there copies it to
+# ~/.local/bin next to those hooks, graphify-worktree-list.py and
 # graphify-workspace-rebuild.py. The shared dispatcher in ~/.local/bin/githooks
-# (global core.hooksPath) runs the hooks in place, so there is one copy.
+# runs the hooks in place for every repo whose core.hooksPath names it, so
+# there is one copy.
 #
 # Provides:
 #   graphify_resolve_scan_root     -> echoes scan_root as /c/... git-bash path

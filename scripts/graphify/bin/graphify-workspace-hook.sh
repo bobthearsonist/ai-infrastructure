@@ -6,8 +6,9 @@
 #
 # Workspace location: read from ~/ai/local.yaml graphify.scan_root
 #   (typically a symlink/junction directory; falls back to /c/Repositories)
-# Installed in ~/.local/bin; the shared dispatcher in ~/.local/bin/githooks
-# runs it for post-commit and post-checkout in every repo.
+# Source: ai-infrastructure/scripts/graphify/bin; installed to ~/.local/bin,
+# where the shared dispatcher in ~/.local/bin/githooks runs it for
+# post-commit and post-checkout in every repo whose core.hooksPath names it.
 #
 # Shared logic (which checkout feeds which workspace path, lock, python
 # detect, rebuild launch) lives in graphify-hook-lib.sh next to this file.
