@@ -736,6 +736,14 @@ graphify_launch_rebuild() {
             fi
             exit 1
         fi
+        # With no paths to index, this launch is here only for a pending
+        # incremental request (the marker checked above). A busy lock then
+        # gets .pending_incremental for its holder to run when it finishes,
+        # and the marker stays for the next launch, so look at the lock once
+        # instead of polling it; a stale lock is still taken over at once.
+        if [ -z "$GRAPHIFY_CHANGED" ] && [ "${GRAPHIFY_REBUILD_MODE:-auto}" = "auto" ]; then
+            GRAPHIFY_LOCK_WAIT=0
+        fi
         graphify_with_lock "$GRAPHIFY_WORKSPACE_PATH" _run_python
     ' >> "$_log" 2>&1 < /dev/null &
     disown 2>/dev/null || true

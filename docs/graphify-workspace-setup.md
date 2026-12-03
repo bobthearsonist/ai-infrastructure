@@ -300,16 +300,18 @@ Each hook launches a detached shell that:
 
 1. Regenerates the worktree list (outside the lock; the write is atomic and idempotent).
 2. Takes the workspace mutex: an atomic `mkdir` of `graphify-out/.rebuild.lock.d` holding `pid` and a `ts` heartbeat refreshed every 30 s. A holder that has died, or stayed silent for `GRAPHIFY_LOCK_TTL` (3600 s), is taken over. Because renames act on the lock's name, a contender owns the lock only once its exclusively created `pid` reads back as its own. A takeover checks the pid right before and right after renaming the stale lock away, and puts back a live lock it caught by mistake.
-3. Waits up to `GRAPHIFY_LOCK_WAIT` (120 s). If the lock stays busy it appends its paths to `graphify-out/.pending_changes` (and touches `.pending_incremental` when the worktree list changed) and exits.
+3. Waits up to `GRAPHIFY_LOCK_WAIT` (120 s). If the lock stays busy it appends its paths to `graphify-out/.pending_changes` (and touches `.pending_incremental` when an incremental pass is pending) and exits. A launch with no paths, made only for a pending incremental pass, does not wait: it touches `.pending_incremental` at once.
 4. Runs `graphify-workspace-rebuild.py`, which calls `_rebuild_code`. graphify takes its own lock (`graphify-out/.rebuild.lock`), merges `.pending_changes` into the pass, and afterwards drains anything queued meanwhile, up to 20 more passes.
 
 So concurrent commits are combined, never run in parallel, and never dropped.
 
-To run a manual rebuild through the same path, so it queues behind a running hook rebuild instead of racing it:
+To run a manual rebuild through the same path, so it waits for a running hook rebuild instead of racing it:
 
 ```bash
-GRAPHIFY_REBUILD_MODE=full sh -c '. ~/.local/bin/graphify-hook-lib.sh && graphify_launch_rebuild "" "$(graphify_resolve_scan_root)"'
+GRAPHIFY_REBUILD_MODE=full GRAPHIFY_LOCK_WAIT=14400 sh -c '. ~/.local/bin/graphify-hook-lib.sh && graphify_launch_rebuild "" "$(graphify_resolve_scan_root)"'
 ```
+
+Keep the long `GRAPHIFY_LOCK_WAIT`: a full request has no paths to queue, so if it gives up waiting it is dropped, with only a "lock busy" line in the log.
 
 `GRAPHIFY_REBUILD_MODE=incremental` re-extracts only what differs from graphify's manifest. Progress is in the rebuild log; the run is over when `graphify-out/.rebuild.lock.d` is gone.
 
