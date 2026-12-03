@@ -53,6 +53,39 @@ def clear_marker(seen: str) -> None:
         pass
 
 
+# --- graphify internals ------------------------------------------------------
+# graphify has no public rebuild API, so this calls private functions in
+# graphify.watch that an upgrade may rename or re-sign. These two functions
+# are the only code that touches them; adapt them here when graphify changes.
+# The stub in tests/test-hooks.sh mimics the same signature.
+
+
+def engine_has_incremental() -> bool:
+    """Whether the installed graphify can derive the change set itself."""
+    from graphify.watch import _rebuild_code
+
+    return "incremental" in inspect.signature(_rebuild_code).parameters
+
+
+def engine_rebuild(*, changed: list[Path] | None = None, incremental: bool = False,
+                   force: bool = False) -> bool:
+    """Rebuild the graph of the current directory; True on success.
+
+    changed re-extracts only those paths; incremental diffs the scan against
+    graphify's manifest (graphify ignores it when force is set and rebuilds
+    in full); neither re-extracts everything. force lets the graph shrink.
+    """
+    from graphify.watch import _apply_resource_limits, _rebuild_code
+
+    _apply_resource_limits()
+    kwargs: dict = {"force": force}
+    if incremental:
+        kwargs["incremental"] = True
+    elif changed is not None:
+        kwargs["changed_paths"] = changed
+    return _rebuild_code(Path("."), **kwargs)
+
+
 def main() -> int:
     workspace = os.environ.get("GRAPHIFY_WORKSPACE_PATH", ".")
     changed = [Path(p.strip()) for p in os.environ.get("GRAPHIFY_CHANGED", "").splitlines() if p.strip()]
@@ -64,10 +97,8 @@ def main() -> int:
 
     try:
         os.chdir(workspace)
-        from graphify.watch import _apply_resource_limits, _rebuild_code
-
         marker = read_marker()
-        has_incremental = "incremental" in inspect.signature(_rebuild_code).parameters
+        has_incremental = engine_has_incremental()
         if mode == "auto":
             if marker is not None and has_incremental:
                 mode = "incremental"
@@ -80,7 +111,6 @@ def main() -> int:
         if mode == "auto" and not changed:
             return 0
 
-        _apply_resource_limits()
         timeout = int(os.environ.get("GRAPHIFY_REBUILD_TIMEOUT", "600"))
         if timeout > 0 and hasattr(signal, "SIGALRM"):
             def _expire(*_):
@@ -90,15 +120,15 @@ def main() -> int:
 
         if mode == "full":
             log(f"full rebuild of the workspace graph at {workspace}")
-            ok = _rebuild_code(Path("."), force=force)
+            ok = engine_rebuild(force=force)
         elif mode == "incremental":
             why = marker.split(" ", 1)[-1].strip() if marker else "requested"
             log(f"incremental rebuild of the workspace graph at {workspace} (worktree list: {why})")
             # The manifest diff covers this event's changed paths as well.
-            ok = _rebuild_code(Path("."), incremental=True, force=force)
+            ok = engine_rebuild(incremental=True, force=force)
         else:
             log(f"{len(changed)} file(s) changed; rebuilding workspace graph at {workspace}")
-            ok = _rebuild_code(Path("."), changed_paths=changed, force=force)
+            ok = engine_rebuild(changed=changed, force=force)
         if ok and marker is not None and mode in ("full", "incremental"):
             clear_marker(marker)
         return 0 if ok else 1

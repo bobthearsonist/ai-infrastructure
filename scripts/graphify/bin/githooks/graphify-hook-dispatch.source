@@ -19,8 +19,8 @@
 #
 # It dispatches, in order:
 #   1. the graphify implementation for this event, executed IN PLACE from
-#      $GRAPHIFY_HOOK_BIN (default ~/.local/bin) — never copied, so there is
-#      exactly one source of truth and drift is not representable;
+#      $GRAPHIFY_HOOK_BIN (default ~/.local/bin) — never copied into a repo,
+#      so every repo runs the one installed copy and none can drift;
 #   2. repo-local extras in <common-git-dir>/hooks/<event>.d/* ;
 #   3. the repo's own .husky/<event>, for Husky.Net repos whose core.hooksPath
 #      this dispatcher has taken over.
@@ -64,7 +64,7 @@ note_rc() {
     return 0
 }
 
-# --- 1. graphify implementation, run in place from the source of truth -------
+# --- 1. graphify implementation, run in place from the install directory -----
 # Executed from its own directory so its `dirname "$0"` lookup finds
 # graphify-hook-lib.sh as a sibling — the same resolution the copied hooks
 # relied on, with no copy.
