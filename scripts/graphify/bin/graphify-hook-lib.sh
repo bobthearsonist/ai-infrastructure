@@ -267,6 +267,177 @@ _gwl_stamp_ts() {
     return 0
 }
 
+# --- lock ownership -----------------------------------------------------------
+# The lock directory is reached by NAME, and a rename acts on whatever holds the
+# name at that moment. A contender acting on a stale verdict it reached a moment
+# ago can therefore rename away a lock that another contender has just taken
+# over: the new owner's ts and pid writes then fail with "No such file or
+# directory", and it goes on to rebuild with no lock at all. Three rules close
+# that window:
+#   - Only a pid claim that reads back as ours makes us the owner. The pid file
+#     is created exclusively, so of all processes writing into one directory
+#     exactly one succeeds; mkdir alone proves nothing once renames are about.
+#   - A takeover re-reads the pid right before its rename and checks what the
+#     rename caught right after it; a live lock caught by mistake is put back.
+#   - Release renames first and then checks what it renamed, instead of
+#     checking and then deleting whatever holds the name by the time rm runs.
+# The helpers act on the lock of the current graphify_with_lock call
+# ($_gwl_lock, $_gwl_self).
+
+# _gwl_read_pid <dir>: sets _gwl_rp to the pid recorded in <dir>, or "".
+# The shell's own read rather than cat: no fork, so the gap between reading a
+# pid and acting on it stays as short as the shell can make it.
+_gwl_read_pid() {
+    _gwl_rp=""
+    { IFS= read -r _gwl_rp < "$1/pid"; } 2>/dev/null || :
+    case "$_gwl_rp" in *[!0-9]*) _gwl_rp="" ;; esac
+}
+
+# Writes our pid into the lock directory unless one is there already.
+# noclobber makes the shell create the file exclusively (O_EXCL).
+_gwl_claim_pid() {
+    ( set -C; echo "$_gwl_self" > "$_gwl_lock/pid" ) 2>/dev/null
+}
+
+# Sets _gwl_grave to a name no earlier rename in this process has used.
+_gwl_new_grave() {
+    _gwl_seq=$(( ${_gwl_seq:-0} + 1 ))
+    _gwl_grave="$_gwl_lock.stale.$_gwl_self.$_gwl_seq"
+}
+
+# Never remove a path that does not still look like our own lock dir.
+_gwl_rmlock() {
+    case "$1" in
+        */.rebuild.lock.d|*/.rebuild.lock.d.stale.*) rm -rf -- "$1" 2>/dev/null || true ;;
+    esac
+}
+
+# _gwl_restore <grave> <pid>: puts back a live owner's lock that a rename caught
+# by mistake. Not when the name has been taken again meanwhile: mv onto an
+# existing directory would move the grave inside it.
+_gwl_restore() {
+    if [ ! -e "$_gwl_lock" ] && mv "$1" "$_gwl_lock" 2>/dev/null; then
+        echo "[graphify-workspace] rebuild lock changed hands during a rename; gave pid=$2 its lock back"
+    else
+        echo "[graphify-workspace] WARNING: renamed the live rebuild lock of pid=$2 and could not put it back; that rebuild no longer holds the mutex"
+        _gwl_rmlock "$1"
+    fi
+}
+
+# Where a test makes a second contender act at the worst possible moment:
+# "stale" (a lock was just judged stale), "takeover" (its pid was re-read and
+# the rename is next), "acquired" (our mkdir succeeded; ts and pid are next)
+# and "release" (we own the lock and are about to rename it away). A no-op in
+# normal use; tests/test-hooks.sh redefines it.
+_gwl_test_point() { :; }
+
+# _gwl_contend: one look at a lock directory that already exists. Returns 0
+# after taking a stale lock over (try mkdir again at once), 2 when the lock is
+# ours (a rename caught it while we were taking it and put it back), and 1 when
+# it is held and has to be waited for.
+_gwl_contend() {
+    _gwl_read_pid "$_gwl_lock"
+    _gwl_pid=$_gwl_rp
+    if [ -n "$_gwl_pid" ] && [ "$_gwl_pid" = "$_gwl_self" ]; then
+        _gwl_stamp_ts && return 2
+        return 1
+    fi
+    # _gwl_pid is already sanitized, which the timestamp logic below relies on
+    # to decide whether an unreadable ts means "live holder" or "mid-acquire".
+    _gwl_ts=$(cat "$_gwl_lock/ts" 2>/dev/null)
+    case "$_gwl_ts" in
+        ''|*[!0-9]*)
+            # No readable timestamp. There are two very different reasons
+            # for that, and they need opposite answers.
+            #
+            # If the recorded PID is ALIVE, this is a transient read failure
+            # against a working holder, and the ONLY safe answer is "fresh".
+            # Falling through to the directory mtime here is what made a
+            # healthy multi-hour rebuild look older than the TTL: mkdir
+            # stamps that mtime once at creation and nothing ever advances
+            # it, so it measures time since ACQUISITION, not time since the
+            # last sign of life. Evicting on it hands a second process the
+            # lock while the first is still writing .graph.tmp.json — the
+            # concurrent-writer corruption this mutex exists to prevent.
+            #
+            # If there is no live PID, the original reasoning stands: the
+            # holder is mid-acquire (dir made, ts not yet written), so the
+            # lock is NEW. Treating an absent ts as epoch 0 would make age
+            # ~= 56 years and trip the TTL instantly. The directory mtime is
+            # a true age bound available from instant zero.
+            if [ -n "$_gwl_pid" ] && kill -0 "$_gwl_pid" 2>/dev/null; then
+                _gwl_ts=$(date +%s)
+            else
+                _gwl_ts=$(stat -c %Y "$_gwl_lock" 2>/dev/null)
+                case "$_gwl_ts" in
+                    ''|*[!0-9]*) _gwl_ts=$(date +%s) ;;
+                esac
+            fi
+            ;;
+    esac
+    _gwl_age=$(( $(date +%s) - _gwl_ts ))
+
+    # Staleness needs BOTH tests. kill -0 catches the common case (holder
+    # crashed / was killed) in seconds. The TTL is the backstop for a PID
+    # that a native Windows process has since recycled, and for a holder
+    # that is alive but wedged forever.
+    _gwl_stale=0
+    if [ -z "$_gwl_pid" ]; then
+        # Mid-acquire (dir made, pid not yet written) or a corpse. Only
+        # judge it dead once the TTL has clearly elapsed.
+        [ "$_gwl_age" -gt "$_gwl_ttl" ] && _gwl_stale=1
+    elif ! kill -0 "$_gwl_pid" 2>/dev/null; then
+        _gwl_stale=1
+    elif [ "$_gwl_age" -gt "$_gwl_ttl" ]; then
+        _gwl_stale=1
+    fi
+    [ "$_gwl_stale" = "1" ] || return 1
+    _gwl_test_point stale
+
+    # Rename-then-delete. rename(2) is atomic, so of N contenders that
+    # all judged the lock stale at the same instant, exactly ONE
+    # succeeds at mv and therefore exactly one proceeds to re-acquire;
+    # the losers' mv fails because the source is already gone. A plain
+    # `rm -rf && mkdir` would let all N think they won.
+    # The grave name must be unique per takeover, not just per process.
+    # POSIX `mv dir existing_dir` moves the source INSIDE the target, so
+    # a second takeover in one run against a constant name would nest
+    # (.stale.<pid>/.rebuild.lock.d) and still report success -- leaving
+    # this contender believing it won a race it may have shared.
+    #
+    # The verdict is already history by the time it is acted on: a
+    # contender that reached the same verdict first may have taken the
+    # lock over and made a fresh one under the same name. So the pid is
+    # read again right before the rename, and the rename's catch is
+    # checked right after it. A catch with no pid belonged to a contender
+    # still taking it; that contender's claim now fails, it waits, and the
+    # catch is deleted like the stale lock.
+    _gwl_new_grave
+    _gwl_read_pid "$_gwl_lock"
+    [ "$_gwl_rp" = "$_gwl_pid" ] || return 1
+    _gwl_test_point takeover
+    # A failed rename must not loop straight back here. It fails most often
+    # precisely when the holder is alive: its heartbeat holds a handle on ts
+    # inside the directory being renamed, and Windows refuses the rename
+    # (measured: 5 of 12 attempts under a rapid rewriter). Retrying with no
+    # sleep and no deadline check makes GRAPHIFY_LOCK_WAIT unenforceable and
+    # forks several processes per iteration; that was reproduced to MSYS
+    # fork-table exhaustion ("Resource temporarily unavailable"), which is
+    # process-wide, breaks unrelated git and bash on the machine, and cannot
+    # be killed by SIGTERM because the shell is wedged in fork-retry. So the
+    # caller sleeps and checks its deadline: a lock we cannot take is just a
+    # lock we are waiting on.
+    mv "$_gwl_lock" "$_gwl_grave" 2>/dev/null || return 1
+    _gwl_read_pid "$_gwl_grave"
+    if [ "$_gwl_rp" = "$_gwl_pid" ] || [ -z "$_gwl_rp" ]; then
+        echo "[graphify-workspace] stale rebuild lock (pid=${_gwl_pid:-none}, age=${_gwl_age}s); taking over"
+        _gwl_rmlock "$_gwl_grave"
+        return 0
+    fi
+    _gwl_restore "$_gwl_grave" "$_gwl_rp"
+    return 1
+}
+
 graphify_with_lock() {
     _gwl_ws="$1"; shift
     [ -n "$_gwl_ws" ] || _gwl_ws="."
@@ -282,13 +453,6 @@ graphify_with_lock() {
 
     mkdir -p "$_gwl_out" 2>/dev/null || true
 
-    # Never remove a path that does not still look like our own lock dir.
-    _gwl_rmlock() {
-        case "$1" in
-            */.rebuild.lock.d|*/.rebuild.lock.d.stale.*) rm -rf -- "$1" 2>/dev/null || true ;;
-        esac
-    }
-
     _gwl_release() {
         # Stop the heartbeat before anything else, so it cannot refresh a lock
         # we are handing back or re-create ts under a directory we just removed.
@@ -297,13 +461,22 @@ graphify_with_lock() {
             _gwl_hb_pid=""
         fi
         [ "$_gwl_held" = "1" ] || return 0
+        _gwl_held=0
         # Only release if we are STILL the owner — a takeover may have handed
         # the lock to someone else while we ran, and removing it then would
-        # yank the mutex out from under them.
-        if [ "$(cat "$_gwl_lock/pid" 2>/dev/null)" = "$_gwl_self" ]; then
-            _gwl_rmlock "$_gwl_lock"
+        # yank the mutex out from under them. The rename and the check after
+        # it close the gap between this check and the removal.
+        _gwl_read_pid "$_gwl_lock"
+        [ "$_gwl_rp" = "$_gwl_self" ] || return 0
+        _gwl_test_point release
+        _gwl_new_grave
+        mv "$_gwl_lock" "$_gwl_grave" 2>/dev/null || return 0
+        _gwl_read_pid "$_gwl_grave"
+        if [ "$_gwl_rp" = "$_gwl_self" ] || [ -z "$_gwl_rp" ]; then
+            _gwl_rmlock "$_gwl_grave"
+        else
+            _gwl_restore "$_gwl_grave" "$_gwl_rp"
         fi
-        _gwl_held=0
     }
 
     trap '_gwl_release' EXIT INT TERM HUP
@@ -312,104 +485,32 @@ graphify_with_lock() {
     while :; do
         # mkdir is the atomic test-and-set: it fails if the dir exists.
         if mkdir "$_gwl_lock" 2>/dev/null; then
+            _gwl_test_point acquired
             # ts is written BEFORE pid, deliberately. Acquisition is three
             # non-atomic steps, so a contender can poll between any two of them.
             # With this order the only visible half-state is "valid ts, no pid",
-            # which the staleness test below reads as freshly-taken. Writing pid
+            # which the staleness test reads as freshly-taken. Writing pid
             # first would instead expose "pid, no ts", which reads as a lock of
             # unknown — and therefore assumed enormous — age.
-            _gwl_stamp_ts
-            echo "$_gwl_self" > "$_gwl_lock/pid"
-            _gwl_held=1
-            break
-        fi
-
-        _gwl_pid=$(cat "$_gwl_lock/pid" 2>/dev/null)
-        # Sanitize BEFORE the timestamp logic below, which now consults the PID
-        # to decide whether an unreadable ts means "live holder" or "mid-acquire".
-        case "$_gwl_pid" in *[!0-9]*) _gwl_pid="" ;; esac
-        _gwl_ts=$(cat "$_gwl_lock/ts" 2>/dev/null)
-        case "$_gwl_ts" in
-            ''|*[!0-9]*)
-                # No readable timestamp. There are two very different reasons
-                # for that, and they need opposite answers.
-                #
-                # If the recorded PID is ALIVE, this is a transient read failure
-                # against a working holder, and the ONLY safe answer is "fresh".
-                # Falling through to the directory mtime here is what made a
-                # healthy multi-hour rebuild look older than the TTL: mkdir
-                # stamps that mtime once at creation and nothing ever advances
-                # it, so it measures time since ACQUISITION, not time since the
-                # last sign of life. Evicting on it hands a second process the
-                # lock while the first is still writing .graph.tmp.json — the
-                # concurrent-writer corruption this mutex exists to prevent.
-                #
-                # If there is no live PID, the original reasoning stands: the
-                # holder is mid-acquire (dir made, ts not yet written), so the
-                # lock is NEW. Treating an absent ts as epoch 0 would make age
-                # ~= 56 years and trip the TTL instantly. The directory mtime is
-                # a true age bound available from instant zero.
-                if [ -n "$_gwl_pid" ] && kill -0 "$_gwl_pid" 2>/dev/null; then
-                    _gwl_ts=$(date +%s)
-                else
-                    _gwl_ts=$(stat -c %Y "$_gwl_lock" 2>/dev/null)
-                    case "$_gwl_ts" in
-                        ''|*[!0-9]*) _gwl_ts=$(date +%s) ;;
-                    esac
+            #
+            # The directory alone does not make us the owner (see "lock
+            # ownership" above). If the writes fail or the pid does not read
+            # back as ours, a contender renamed the directory away or claimed
+            # it first, and we wait like any other contender.
+            if _gwl_stamp_ts && _gwl_claim_pid; then
+                _gwl_read_pid "$_gwl_lock"
+                if [ "$_gwl_rp" = "$_gwl_self" ]; then
+                    _gwl_held=1
+                    break
                 fi
-                ;;
-        esac
-        _gwl_age=$(( $(date +%s) - _gwl_ts ))
-
-        # Staleness needs BOTH tests. kill -0 catches the common case (holder
-        # crashed / was killed) in seconds. The TTL is the backstop for a PID
-        # that a native Windows process has since recycled, and for a holder
-        # that is alive but wedged forever.
-        _gwl_stale=0
-        if [ -z "$_gwl_pid" ]; then
-            # Mid-acquire (dir made, pid not yet written) or a corpse. Only
-            # judge it dead once the TTL has clearly elapsed.
-            [ "$_gwl_age" -gt "$_gwl_ttl" ] && _gwl_stale=1
-        elif ! kill -0 "$_gwl_pid" 2>/dev/null; then
-            _gwl_stale=1
-        elif [ "$_gwl_age" -gt "$_gwl_ttl" ]; then
-            _gwl_stale=1
-        fi
-
-        if [ "$_gwl_stale" = "1" ]; then
-            # Rename-then-delete. rename(2) is atomic, so of N contenders that
-            # all judged the lock stale at the same instant, exactly ONE
-            # succeeds at mv and therefore exactly one proceeds to re-acquire;
-            # the losers' mv fails because the source is already gone. A plain
-            # `rm -rf && mkdir` would let all N think they won.
-            # The grave name must be unique per takeover, not just per process.
-            # POSIX `mv dir existing_dir` moves the source INSIDE the target, so
-            # a second takeover in one run against a constant name would nest
-            # (.stale.<pid>/.rebuild.lock.d) and still report success -- leaving
-            # this contender believing it won a race it may have shared.
-            _gwl_takeover=$(( ${_gwl_takeover:-0} + 1 ))
-            _gwl_grave="$_gwl_lock.stale.$$.$_gwl_takeover"
-            if mv "$_gwl_lock" "$_gwl_grave" 2>/dev/null; then
-                echo "[graphify-workspace] stale rebuild lock (pid=${_gwl_pid:-none}, age=${_gwl_age}s); taking over"
-                _gwl_rmlock "$_gwl_grave"
-                continue
             fi
-            # The takeover mv FAILED, and this path must be bounded.
-            #
-            # It fails most often precisely when the holder is alive: its
-            # heartbeat holds a handle on ts inside the directory being renamed,
-            # and Windows refuses the rename (measured: 5 of 12 attempts under a
-            # rapid rewriter). An unconditional `continue` here restarts the loop
-            # with no sleep and no deadline check — the check below is never
-            # reached — so GRAPHIFY_LOCK_WAIT becomes unenforceable and each
-            # iteration forks several processes. That was reproduced to MSYS
-            # fork-table exhaustion ("Resource temporarily unavailable"), which
-            # is process-wide, breaks unrelated git and bash on the machine, and
-            # cannot be killed by SIGTERM because the shell is wedged in
-            # fork-retry.
-            #
-            # So: fall through to the same sleep and deadline the contended path
-            # uses. A lock we cannot take is just a lock we are waiting on.
+            echo "[graphify-workspace] lost the rebuild lock while taking it; waiting"
+        else
+            _gwl_contend
+            case $? in
+                0) continue ;;
+                2) _gwl_held=1; break ;;
+            esac
         fi
 
         [ "$(date +%s)" -ge "$_gwl_deadline" ] && break

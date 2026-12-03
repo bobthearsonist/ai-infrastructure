@@ -384,6 +384,116 @@ REBUILD full"
     unset MSYS_NO_PATHCONV MSYS2_ARG_CONV_EXCL
 fi
 
+# ---------------------------------------------------------------------------
+echo "Part 3: the rebuild lock"
+
+WS3=$T/ws3
+L=$WS3/graphify-out/.rebuild.lock.d
+REC3=$T/record3
+mkdir -p "$WS3/graphify-out"
+# A process that stays alive (another contender's lock) and one that is gone
+# (the owner of a stale lock).
+sleep 600 &
+LIVE=$!
+trap 'kill "$LIVE" 2>/dev/null; rm -rf "$T"' EXIT
+sh -c 'exit 0' &
+DEAD=$!
+wait "$DEAD"
+
+# One contender is one sh process, so it has its own $$. LOCK_TEST_STAGE names
+# the _gwl_test_point at which a second contender acts, once: it replaces the
+# lock with a fresh one owned by LIVE, or at "acquired" claims the directory
+# the first contender has just made.
+cat > "$T/contender.sh" <<'EOF'
+. "$LOCK_TEST_LIB"
+_gwl_test_point() {
+    [ "$1" = "${LOCK_TEST_STAGE:-}" ] || return 0
+    mkdir "$LOCK_TEST_ONCE" 2>/dev/null || return 0
+    if [ "$1" = acquired ]; then
+        echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid"
+    else
+        rm -rf "$_gwl_lock"
+        mkdir "$_gwl_lock"
+        date +%s > "$_gwl_lock/ts"
+        echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid"
+    fi
+}
+critical() {
+    ( set -C; : > "$LOCK_TEST_WS/active" ) 2>/dev/null || echo OVERLAP >> "$LOCK_TEST_REC"
+    sleep "${LOCK_TEST_HOLD:-0}"
+    rm -f "$LOCK_TEST_WS/active"
+    echo RAN >> "$LOCK_TEST_REC"
+}
+graphify_with_lock "$LOCK_TEST_WS" critical
+EOF
+export LOCK_TEST_LIB="$SRC_BIN/graphify-hook-lib.sh" LOCK_TEST_WS="$WS3" LOCK_TEST_REC="$REC3"
+export LOCK_TEST_LIVE="$LIVE" LOCK_TEST_ONCE="$T/once" GRAPHIFY_LOCK_HEARTBEAT=0
+
+stale_lock() {
+    rm -rf "$L"
+    mkdir -p "$L"
+    date +%s > "$L/ts"
+    echo "$DEAD" > "$L/pid"
+}
+# contend <stage>: one contender, waiting at most 2 s
+contend() {
+    rm -rf "$T/once"
+    : > "$REC3"
+    LOCK_TEST_STAGE=$1 GRAPHIFY_LOCK_WAIT=2 sh "$T/contender.sh" > "$T/contender.log" 2>&1
+}
+# lock_state: what is left behind, as one line
+lock_state() {
+    _p=$(cat "$L/pid" 2>/dev/null)
+    _g=$(ls -d "$L".stale.* 2>/dev/null | wc -l | tr -d ' ')
+    if [ -d "$L" ]; then _d="lock pid=${_p:-none}"; else _d="no lock"; fi
+    [ "$_p" = "$LIVE" ] && _d="lock pid=LIVE"
+    echo "$(tr '\n' ' ' < "$REC3")| $_d | graves=$_g"
+}
+# check <description> <expected lock_state>
+check() {
+    _got=$(lock_state)
+    if [ "$_got" = "$2" ]; then ok "$1"; else
+        bad "$1"
+        printf '       expected: %s\n       got:      %s\n' "$2" "$_got"
+        sed 's/^/       log: /' "$T/contender.log"
+    fi
+}
+
+stale_lock
+contend ""
+check "a stale lock is taken over and released" "RAN | no lock | graves=0"
+
+stale_lock
+contend stale
+check "a lock another contender took over after the stale verdict is left alone" "| lock pid=LIVE | graves=0"
+
+stale_lock
+contend takeover
+check "a live lock caught by the takeover rename is put back" "| lock pid=LIVE | graves=0"
+grep -q "gave pid=$LIVE its lock back" "$T/contender.log" && ok "the put-back is logged" || bad "the put-back is logged"
+
+rm -rf "$L"
+contend acquired
+check "a directory another contender claimed first is not ours" "| lock pid=LIVE | graves=0"
+
+rm -rf "$L"
+contend release
+check "release leaves a lock that changed hands alone" "RAN | lock pid=LIVE | graves=0"
+
+# Several real contenders against one stale lock, each holding it for a
+# second: the critical sections must never overlap, and none may be dropped.
+stale_lock
+rm -rf "$T/once"
+: > "$REC3"
+_pids=""
+for _n in 1 2 3 4 5; do
+    LOCK_TEST_HOLD=1 GRAPHIFY_LOCK_WAIT=60 sh "$T/contender.sh" > "$T/contender.$_n.log" 2>&1 &
+    _pids="$_pids $!"
+done
+for _p in $_pids; do wait "$_p"; done
+cat "$T"/contender.*.log > "$T/contender.log"
+check "five contenders on a stale lock run one at a time" "RAN RAN RAN RAN RAN | no lock | graves=0"
+
 echo
 echo "$PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
