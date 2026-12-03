@@ -39,14 +39,17 @@ if [ -z "$_NEW_SHAS" ]; then
     exit 0
 fi
 
-# Diff each rewritten commit against its first parent, union the results.
-# (Robust for both amend — single commit — and rebase — many commits.)
-CHANGED=""
-for _sha in $_NEW_SHAS; do
-    _c=$(git diff --name-only "${_sha}^" "$_sha" 2>/dev/null || git diff-tree --no-commit-id --name-only -r "$_sha" 2>/dev/null)
-    CHANGED="$CHANGED
-$_c"
-done
+# Diff every rewritten commit against its first parent in ONE git call. This
+# runs in the foreground, so a git process per commit would hold up a long
+# rebase by a fork per commit. --root covers a rewritten root commit, and
+# first-parent diffs keep a rewritten merge to what it brought in.
+# --diff-merges needs git 2.31; older git falls back to -m, which diffs a
+# merge against every parent: a superset, so nothing is missed.
+# shellcheck disable=SC2086 # one sha per line is the point
+CHANGED=$(printf '%s\n' $_NEW_SHAS |
+    git diff-tree --no-commit-id --name-only -r --root --diff-merges=first-parent --stdin 2>/dev/null) ||
+CHANGED=$(printf '%s\n' $_NEW_SHAS |
+    git diff-tree --no-commit-id --name-only -r --root -m --stdin 2>/dev/null)
 # Dedupe + drop blanks
 CHANGED=$(printf '%s\n' "$CHANGED" | grep -v '^[[:space:]]*$' | sort -u)
 [ -z "$CHANGED" ] && exit 0
