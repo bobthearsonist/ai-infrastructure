@@ -1,10 +1,18 @@
-# Graphify scope: Profisee canonical repos only.
-# Pattern: deny everything at the top level, then re-include each canonical
-# clone by name. This naturally excludes worktrees (matching-*, dev-utilities-*,
-# Cdp-*, etc.) because their directory names don't match this allowlist.
+# Graphify scope: Profisee canonical repos, plus one worktree for each.
+# Pattern: deny every folder at the top of the scan root, then re-include each
+# canonical clone by name. Worktrees (matching-*, dev-utilities-*, Cdp-*, etc.)
+# are not named here: the managed block at the end of this file re-includes
+# each repo's most recently active worktree, and graphify-worktree-list.py
+# regenerates it.
+#
+# The deny rule must stay anchored: /*/, never */. graphify, like git, matches
+# a pattern whose only slash is the trailing one against each entry's own name
+# at every depth, so */ would deny every subfolder of every repo too. !repo/
+# would then bring back only the repo's top folder, and the next rebuild would
+# shrink the graph to each repo's top-level files.
 
-# ── Deny everything by default ──
-*/
+# ── Deny every top-level folder by default ──
+/*/
 
 # ── Profisee canonical product repos (origin: dev.azure.com/profisee/*) ──
 !auth/

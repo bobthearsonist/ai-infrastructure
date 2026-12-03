@@ -21,7 +21,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / "bin" / "graphify-worktree-list.p
 
 IGNORE_TEMPLATE = """\
 # workspace allowlist
-*/
+/*/
 
 !alpha/
 !beta/
