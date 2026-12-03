@@ -1,0 +1,79 @@
+# Graphify scope: Profisee canonical repos only.
+# Pattern: deny everything at the top level, then re-include each canonical
+# clone by name. This naturally excludes worktrees (matching-*, dev-utilities-*,
+# Cdp-*, etc.) because their directory names don't match this allowlist.
+
+# ── Deny everything by default ──
+*/
+
+# ── Profisee canonical product repos (origin: dev.azure.com/profisee/*) ──
+!auth/
+!BuildTools/
+!Cdp/
+!chatbot/
+!connex/
+!data/
+!dev-utilities/
+!file-attachment/
+!governance/
+!matching/
+!mcp/
+!Modeling/
+!monitor/
+!platform/
+!portal-artifacts/
+!profisee-ai/
+!proflow/
+!rest-api/
+!script-runner/
+!sdk/
+!taskman/
+!utilities/
+!Workflow/
+
+# ── Within those repos, skip noise ──
+**/.git/
+# A per-repo graph inside a canonical would otherwise be indexed INTO this one,
+# because the allowlist above re-includes everything under each repo. Worse, it
+# would then shadow this graph in every walk-up resolution, silently answering
+# cross-repo questions from a single-repo index. The hooks' changed-set filter
+# does not prevent it -- that filters what is reported, not what is scanned.
+**/graphify-out/
+**/node_modules/
+**/bin/
+**/obj/
+**/packages/
+**/dist/
+**/build/
+**/.vs/
+**/.idea/
+**/.vscode/
+**/TestResults/
+**/coverage/
+**/.next/
+**/.nuxt/
+**/__pycache__/
+**/.pytest_cache/
+**/.mypy_cache/
+
+# ── Generated / lock files ──
+**/package-lock.json
+**/yarn.lock
+**/pnpm-lock.yaml
+**/*.min.js
+**/*.min.css
+**/*.map
+
+# --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
+# Worktrees are flat siblings of their canonical clone, so the allowlist
+# above does not match them by name. Re-including the active ones puts
+# in-flight branch content in the same single extraction pass as the
+# canonicals, which is the only way cross-repo edges between them form.
+# One per canonical, most recently active; stale entries just add bulk.
+!dev-utilities-service-catalog/
+!matching-bug-164930-match-details-zero/
+!monitor-pr-monolith-url/
+!platform-pr-oidc-signin/
+!profisee-ai-service-catalog/
+!rest-api-bug-158426-matching-strategy-swagger-example/
+# --- END managed worktrees ---
