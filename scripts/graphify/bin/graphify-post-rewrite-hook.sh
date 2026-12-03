@@ -12,7 +12,7 @@
 # (it detects rebase-merge/rebase-apply). post-rewrite runs AFTER the rebase
 # finishes, so this is the correct single place to reindex a rebase.
 #
-# Source-of-truth: ~/.local/bin/graphify-post-rewrite-hook.sh
+# Source: ai-infrastructure/scripts/graphify/bin; installed to ~/.local/bin.
 
 export PYTHONHASHSEED=0
 

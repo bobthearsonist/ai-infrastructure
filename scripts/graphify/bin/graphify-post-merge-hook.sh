@@ -10,7 +10,7 @@
 # Correct changed-set is ORIG_HEAD..HEAD (spans ALL commits brought in by a
 # multi-commit pull); HEAD~1..HEAD would miss all but the last.
 #
-# Source-of-truth: ~/.local/bin/graphify-post-merge-hook.sh
+# Source: ai-infrastructure/scripts/graphify/bin; installed to ~/.local/bin.
 
 export PYTHONHASHSEED=0
 

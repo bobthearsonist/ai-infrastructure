@@ -1,24 +1,29 @@
 #!/bin/sh
 # End-to-end tests for the graphify git hooks, run against scratch repos.
 #
-# Real git operations fire the shared dispatcher, which runs the hook scripts
-# from a copy of the bin folder. Nothing touches the installed hooks, the real
+# The scripts are installed with install.sh into the scratch folder, and real
+# git operations fire the dispatcher from there. Nothing touches the installed
+# hooks, the real
 # workspace or its graph: git reads an isolated global config whose hooksPath
 # is the copy, HOME points into the scratch folder (so the rebuild log does
 # too), and graphify itself is replaced by a stub that records each call.
 #
+#   Part 0 checks what install.sh puts in place.
 #   Part 1 stubs graphify_launch_rebuild and checks which paths each event
 #          hands it: a worktree's commit must be indexed under the worktree's
 #          own directory, and only when the managed block lists it.
 #   Part 2 runs the real launch path (detached shell, list regenerator, rebuild
 #          lock, rebuild driver) and checks which rebuild mode each call gets.
 #
-# Usage: sh test-hooks.sh [bin-dir]     (bin-dir defaults to ../bin)
+# Usage: sh test-hooks.sh [bin-dir]
+#   With bin-dir (an already installed or older bin folder, githooks included)
+#   part 0 is skipped and parts 1 and 2 run against that folder.
 # Needs git and a Python 3 (GRAPHIFY_TEST_PYTHON, else python, py -3, python3).
 
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-SRC_BIN=$(cd "${1:-$HERE/../bin}" && pwd) || exit 2
+SRC_BIN=""
+if [ -n "${1:-}" ]; then SRC_BIN=$(cd "$1" && pwd) || exit 2; fi
 
 T=$(mktemp -d "${TMPDIR:-/tmp}/graphify-hooks-test.XXXXXX") || exit 2
 trap 'rm -rf "$T"' EXIT
@@ -72,6 +77,31 @@ expect() {
 }
 
 # ---------------------------------------------------------------------------
+if [ -z "$SRC_BIN" ]; then
+    echo "Part 0: install.sh"
+    SRC_BIN=$T/installed
+    if sh "$HERE/../install.sh" --bin "$SRC_BIN" --no-ignore > "$T/install.log" 2>&1; then
+        ok "install.sh runs"
+    else
+        bad "install.sh runs"
+        cat "$T/install.log"
+    fi
+    _missing=""
+    for _f in graphify-hook-lib.sh graphify-workspace-hook.sh graphify-post-merge-hook.sh               graphify-post-rewrite-hook.sh graphify-worktree-list.py graphify-workspace-rebuild.py; do
+        cmp -s "$HERE/../bin/$_f" "$SRC_BIN/$_f" || _missing="$_missing $_f"
+    done
+    for _e in graphify-hook-dispatch.source post-checkout post-commit post-merge post-rewrite pre-commit; do
+        cmp -s "$HERE/../bin/githooks/graphify-hook-dispatch.source" "$SRC_BIN/githooks/$_e" || _missing="$_missing githooks/$_e"
+    done
+    if [ -z "$_missing" ]; then ok "every script and dispatcher copy is in place"
+    else bad "missing or different after install:$_missing"; fi
+    if sh "$HERE/../install.sh" --bin "$SRC_BIN" --no-ignore | grep -q "^0 file(s) changed"; then
+        ok "a second install changes nothing"
+    else
+        bad "a second install changes nothing"
+    fi
+fi
+
 echo "Part 1: which paths each event indexes"
 
 BIN=$T/bin1
