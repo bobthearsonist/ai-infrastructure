@@ -200,32 +200,25 @@ graphify_detect_python() {
 }
 
 # --- rebuild serialization ---------------------------------------------------
-# DO NOT DELETE THIS LOCK. It was deleted once, on 2026-07-02, on the stated
-# premise that "graphify >=0.9.4 serializes the workspace-graph write
-# internally, so no external lock is needed". That premise is FALSE on Windows.
+# DO NOT DELETE THIS LOCK. It was deleted once, on 2026-07-02, on the premise
+# that graphify serializes the workspace-graph write itself. The graphify of
+# that time took no lock on Windows: its _rebuild_lock used fcntl only and
+# fell back to a no-op without it. Concurrent hook rebuilds then shared one
+# fixed temp file (graphify-out/.graph.tmp.json) and promoted torn bytes to
+# graph.json; the next rebuild read the torn graph as empty, which also
+# switched off its shrink guard, and the workspace graph went from 154,463
+# nodes to 753 on 2026-08-05.
 #
-# graphify.watch._rebuild_lock documents itself (watch.py:105):
-#     "Falls back to a no-op yield(True) on platforms without fcntl (Windows)."
-# It does `import fcntl` inside try/except ImportError; on Windows/MSYS there is
-# no fcntl, so it yields True having taken NO lock at all. Passing
-# acquire_lock=True changes nothing. Every concurrent hook-fired rebuild
-# believes it is the exclusive writer.
+# graphify has since gained a Windows lock (msvcrt.locking; 0.9.104 has it).
+# This mutex stays anyway: graphify's lock still falls back to a no-op where
+# neither fcntl nor msvcrt.locking works (a WSL share, for one), and an
+# upgrade could change it again, so hook rebuilds do not depend on it. A
+# `graphify update` run by hand does not take this mutex, though, and only
+# graphify's lock keeps it from racing a hook rebuild; check that the lock is
+# still there after every graphify upgrade ("After a graphify upgrade" in
+# docs/graphify-workspace-setup.md).
 #
-# Why that corrupts rather than merely duplicating work: every rebuild shares
-# ONE fixed temp path (watch.py:819, `.graph.tmp.json`) and writes it
-# non-atomically (export.py:540). The os.replace at watch.py:853 promotes
-# whatever bytes happen to be in that file at rename time — NOT the bytes that
-# were validated at watch.py:823. The resulting torn graph.json fails to parse
-# at watch.py:599; the bare `except Exception: pass` at watch.py:686 leaves
-# existing_graph_data = {}; and watch.py:844-849 hands that empty dict to
-# _check_shrink, whose first line is
-#     if force or not existing_data or had_explicit_deletions: return True
-# so the shrink guard passes. A single failed read destroys BOTH the
-# preserved-node set AND the guard that exists to catch exactly this. That is
-# how the workspace graph went from 154,463 nodes to 753 on 2026-08-05.
-#
-# Therefore we serialize externally, here. flock(1) does not exist in Git Bash,
-# so the mutex is an atomic mkdir.
+# flock(1) does not exist in Git Bash, so the mutex is an atomic mkdir.
 
 # graphify_with_lock <workspace> <command> [args...]
 #   Runs <command> (shell function or program) holding the workspace rebuild
