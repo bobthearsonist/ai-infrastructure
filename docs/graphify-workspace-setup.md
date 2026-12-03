@@ -164,8 +164,8 @@ Example: all your repos already live under `~/code/`. That's your `scan_root`.
 #### b. Create `.graphifyignore` at `scan_root`
 
 ```gitignore
-# Deny everything by default
-*
+# Deny every top-level folder by default (keep the leading slash)
+/*/
 
 # Re-include the coupled cluster (one entry per repo, must end in /)
 !service-a/
@@ -183,6 +183,8 @@ Example: all your repos already live under `~/code/`. That's your `scan_root`.
 ```
 
 The deny-then-allowlist pattern keeps the ignore file stable as you add new repos to the parent dir — new ones are excluded by default; only explicit additions to the allowlist join the workspace.
+
+Anchor the deny rule to `scan_root` with the leading slash. graphify, like git, matches a pattern whose only slash is the trailing one (`*/`), or that has none (`*`), against each entry's own name at every depth. Unanchored, the rule would also deny every folder inside the re-included repos, and `!service-a/` would bring back only that repo's top folder, so the graph would lose everything below it.
 
 #### c. Pick a separate `output_dir` (recommended)
 

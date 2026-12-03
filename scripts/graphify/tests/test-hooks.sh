@@ -123,6 +123,21 @@ if [ -z "$SRC_BIN" ]; then
     else
         bad "install says it replaces hand edits outside the managed block"
     fi
+    # An unanchored */ denies every folder at every depth, so an install over
+    # a live file that still has it must show, and make, the change to /*/.
+    sed 's#^/\*/$#*/#' "$HERE/../workspace.graphifyignore" > "$T/ws0/.graphifyignore"
+    sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run > "$T/install0.log" 2>&1
+    if grep -qx -- '-\*/' "$T/install0.log" && grep -qx -- '+/\*/' "$T/install0.log"; then
+        ok "an install dry run shows the deny rule becoming /*/"
+    else
+        bad "an install dry run shows the deny rule becoming /*/"
+    fi
+    sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" > "$T/install0.log" 2>&1
+    if grep -qx '/\*/' "$T/ws0/.graphifyignore" && ! grep -qx '\*/' "$T/ws0/.graphifyignore"; then
+        ok "install writes the anchored deny rule"
+    else
+        bad "install writes the anchored deny rule"
+    fi
 fi
 
 echo "Part 1: which paths each event indexes"
@@ -146,7 +161,7 @@ export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
 mkdir -p "$WS/graphify-out"
 echo '{}' > "$WS/graphify-out/graph.json"
 cat > "$WS/.graphifyignore" <<'EOF'
-*/
+/*/
 !alpha/
 !other-allowlisted/
 # --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
@@ -357,7 +372,7 @@ EOF
         mkdir -p "$WS/graphify-out"
         echo '{}' > "$WS/graphify-out/graph.json"
         cat > "$WS/.graphifyignore" <<'EOF'
-*/
+/*/
 !beta/
 # --- BEGIN managed worktrees (regenerated; do not hand-edit) ---
 # --- END managed worktrees ---
