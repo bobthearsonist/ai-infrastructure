@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import inspect
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -34,6 +35,19 @@ MARKER = Path("graphify-out") / ".worktree_list_changed"
 
 def log(msg: str) -> None:
     print(f"[graphify-workspace] {msg}", flush=True)
+
+
+def to_native(path: str) -> str:
+    """Turn a Git Bash path (/c/Repositories) into a native one on Windows.
+
+    The launcher already passes a native path; this covers a caller whose
+    environment kept MSYS from converting one.
+    """
+    if os.name == "nt":
+        m = re.match(r"^/([A-Za-z])(/.*)?$", path)
+        if m:
+            path = f"{m.group(1).upper()}:{m.group(2) or '/'}"
+    return path
 
 
 def read_marker() -> str | None:
@@ -87,7 +101,7 @@ def engine_rebuild(*, changed: list[Path] | None = None, incremental: bool = Fal
 
 
 def main() -> int:
-    workspace = os.environ.get("GRAPHIFY_WORKSPACE_PATH", ".")
+    workspace = to_native(os.environ.get("GRAPHIFY_WORKSPACE_PATH", "."))
     changed = [Path(p.strip()) for p in os.environ.get("GRAPHIFY_CHANGED", "").splitlines() if p.strip()]
     mode = os.environ.get("GRAPHIFY_REBUILD_MODE", "auto").strip().lower() or "auto"
     force = os.environ.get("GRAPHIFY_FORCE", "").lower() in ("1", "true", "yes")

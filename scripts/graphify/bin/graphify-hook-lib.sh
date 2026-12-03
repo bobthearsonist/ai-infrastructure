@@ -35,6 +35,19 @@ graphify_bash_path() {
     esac
 }
 
+# Convert a Git Bash path to the C:/foo/bar form a native Windows program
+# accepts; unchanged where there is no cygpath. MSYS converts /c/... arguments
+# and environment values for native programs on its own, but not when the
+# invoking environment sets MSYS_NO_PATHCONV or MSYS2_ARG_CONV_EXCL, so any
+# path handed to the Windows Python goes through this first.
+graphify_native_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -m "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 # graphify_same_dir <a> <b> -- true when both name the same directory, after
 # resolving links and ignoring case (Windows paths are case-insensitive).
 graphify_same_dir() {
@@ -536,13 +549,20 @@ graphify_launch_rebuild() {
     _regen="$_bin/graphify-worktree-list.py"
     [ -r "$_regen" ] || _regen=""
 
+    # The workspace and both scripts reach the Windows Python as arguments or
+    # environment values, so they are passed in native form. The shell side
+    # below accepts that form too. The library is only sourced by sh, and
+    # the interpreter is run by sh, so both keep their own form.
+    _ws_native=$(graphify_native_path "$_ws")
+    [ -z "$_regen" ] || _regen=$(graphify_native_path "$_regen")
+
     # Export for the backgrounded subshell.
     GRAPHIFY_CHANGED="$_changed" \
-    GRAPHIFY_WORKSPACE_PATH="$_ws" \
+    GRAPHIFY_WORKSPACE_PATH="$_ws_native" \
     GRAPHIFY_PY="$_py" \
     GRAPHIFY_LIB="$_lib" \
     GRAPHIFY_REGEN="$_regen" \
-    GRAPHIFY_REBUILD_PY="$_bin/graphify-workspace-rebuild.py" \
+    GRAPHIFY_REBUILD_PY="$(graphify_native_path "$_bin/graphify-workspace-rebuild.py")" \
     nohup sh -c '
         # Regenerate the managed worktree list before every rebuild. git has
         # no hook for `git worktree remove`, so this is also where deleted
