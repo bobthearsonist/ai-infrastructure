@@ -101,12 +101,19 @@ if [ "$IGNORE" = 1 ]; then
     echo "workspace allowlist -> $LIVE"
 
     # The regenerator needs only the standard library, so any Python 3 does.
+    # PY is one word, so a path with spaces stays whole; the launcher's version
+    # flag, when py is the one found, goes in PY_ARG.
     PY=$(graphify_detect_python 2>/dev/null) || PY=""
+    PY_ARG=""
     if [ -z "$PY" ]; then
-        for _c in python "py -3" python3; do
-            if $_c -c "import sys" >/dev/null 2>&1; then PY=$_c; break; fi
-        done
+        if python -c "import sys" >/dev/null 2>&1; then PY=python
+        elif py -3 -c "import sys" >/dev/null 2>&1; then PY=py; PY_ARG=-3
+        elif python3 -c "import sys" >/dev/null 2>&1; then PY=python3
+        fi
     fi
+    run_py() {
+        if [ -n "$PY_ARG" ]; then "$PY" "$PY_ARG" "$@"; else "$PY" "$@"; fi
+    }
     if [ -z "$PY" ]; then
         echo "install.sh: no Python found to render $LIVE" >&2
         exit 1
@@ -132,8 +139,7 @@ if [ "$IGNORE" = 1 ]; then
         trap 'rm -f "$_out"' EXIT
         _src=$LIVE
         [ -f "$_src" ] || _src="$HERE/workspace.graphifyignore"
-        # shellcheck disable=SC2086 # PY may be "py -3"
-        $PY -I -X utf8 "$REGEN" --write --quiet --scan-root "$(native "$SCAN_ROOT")" \
+        run_py -I -X utf8 "$REGEN" --write --quiet --scan-root "$(native "$SCAN_ROOT")" \
             --ignore-file "$(native "$_src")" --template "$TEMPLATE" --output "$(native "$_out")"
         if [ ! -f "$LIVE" ]; then
             CHANGED=$((CHANGED + 1))
@@ -155,8 +161,7 @@ if [ "$IGNORE" = 1 ]; then
         fi
         # Written in place by the regenerator: atomic, and it leaves the
         # change marker the next rebuild needs when the managed block moves.
-        # shellcheck disable=SC2086 # PY may be "py -3"
-        $PY -I -X utf8 "$REGEN" --write --quiet --scan-root "$(native "$SCAN_ROOT")" --template "$TEMPLATE"
+        run_py -I -X utf8 "$REGEN" --write --quiet --scan-root "$(native "$SCAN_ROOT")" --template "$TEMPLATE"
         if [ -f "$BACKUP/.graphifyignore" ] && cmp -s "$BACKUP/.graphifyignore" "$LIVE"; then
             rm -f "$BACKUP/.graphifyignore"
             echo "  unchanged"
