@@ -27,6 +27,12 @@ Selection, for each canonical re-included outside the block:
   worktree's HEAD file is the fallback.
 * Candidates idle for longer than ``--max-age-days`` are dropped; of the rest,
   the most recently active wins (ties break by name, so output is stable).
+* Hysteresis: the worktree the block lists now stays listed, while still
+  eligible, until a rival's last activity is newer than its own by more than
+  ``--switch-margin-min`` minutes. Without it, two sessions working in two
+  worktrees of one repo would flip the entry, and force an incremental
+  rebuild, on every commit. A listed worktree that is no longer eligible is
+  replaced at once.
 
 The block holds no timestamps, so running the script twice against the same
 repos yields the same bytes, and ``--write`` leaves the file untouched when
@@ -67,6 +73,7 @@ BLOCK_HEADER = (
 BLOCK_FOOTER = END_PREFIX
 MARKER_NAME = ".worktree_list_changed"
 DEFAULT_MAX_AGE_DAYS = 14.0
+DEFAULT_SWITCH_MARGIN_MIN = 60.0
 
 # A plain top-level re-include such as "!platform/". Anything with glob
 # characters or a nested path is not a canonical repo name.
@@ -106,6 +113,8 @@ class Selection:
     picks: dict[str, Candidate] = field(default_factory=dict)
     candidates: list[Candidate] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    # canonical -> the more recent rival the listed worktree was kept over
+    held: dict[str, Candidate] = field(default_factory=dict)
 
 
 # --- paths ---------------------------------------------------------------------
@@ -274,7 +283,14 @@ def activity_of(worktree: str) -> tuple[float | None, str]:
         return None, "no HEAD"
 
 
-def select(scan_root: str, canonicals: list[str], max_age_days: float, now: float) -> Selection:
+def select(scan_root: str, canonicals: list[str], max_age_days: float, now: float,
+           listed: frozenset[str] = frozenset(), switch_margin_s: float = 0.0) -> Selection:
+    """Pick one worktree per canonical.
+
+    ``listed`` holds the casefolded names the managed block lists now; one of
+    them that is still eligible keeps its place unless the best rival is more
+    than ``switch_margin_s`` seconds more recent.
+    """
     sel = Selection()
     try:
         on_disk = {os.path.normcase(n): n for n in os.listdir(scan_root)}
@@ -329,6 +345,15 @@ def select(scan_root: str, canonicals: list[str], max_age_days: float, now: floa
                 or (cand.activity == best.activity and cand.name.casefold() < best.name.casefold())
             ):
                 sel.picks[canonical] = cand
+
+        best = sel.picks.get(canonical)
+        incumbents = [c for c in sel.candidates
+                      if c.canonical == canonical and not c.skip and c.name.casefold() in listed]
+        if best is not None and incumbents and best not in incumbents:
+            incumbent = max(incumbents, key=lambda c: c.activity)
+            if best.activity - incumbent.activity <= switch_margin_s:
+                sel.picks[canonical] = incumbent
+                sel.held[canonical] = best
     return sel
 
 
@@ -375,6 +400,11 @@ def report(sel: Selection, now: float, explain: bool, out) -> None:
         others = [c for c in sel.candidates if c.canonical == canonical and c is not pick]
         print(f"  {canonical:16s} -> {pick.name}  ({age_text(pick.activity, now)} ago, {pick.activity_source}; "
               f"{len(others)} other worktree(s))", file=out)
+        rival = sel.held.get(canonical)
+        if rival is not None:
+            lead_min = (rival.activity - pick.activity) / 60
+            print(f"  {'':16s}    kept: {rival.name} is only {lead_min:.0f} min more recent, "
+                  "inside the switch margin", file=out)
     without = sorted({c.canonical for c in sel.candidates} - set(sel.picks))
     if without:
         print(f"  no active worktree: {', '.join(without)}", file=out)
@@ -388,7 +418,12 @@ def report(sel: Selection, now: float, explain: bool, out) -> None:
         print(f"  note: {note}", file=out)
     if explain:
         for c in sorted(sel.candidates, key=lambda c: (c.canonical.casefold(), c.name.casefold())):
-            status = "PICK" if sel.picks.get(c.canonical) is c else (c.skip or "older")
+            if sel.picks.get(c.canonical) is c:
+                status = "PICK"
+            elif sel.held.get(c.canonical) is c:
+                status = "margin"
+            else:
+                status = c.skip or "older"
             print(f"    {c.canonical:16s} {status:8s} {age_text(c.activity, now):>7s}  {c.path}", file=out)
 
 
@@ -414,6 +449,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                    default=float(os.environ.get("GRAPHIFY_WORKTREE_MAX_AGE_DAYS", DEFAULT_MAX_AGE_DAYS)),
                    help=f"drop worktrees idle longer than this (default {DEFAULT_MAX_AGE_DAYS:g}, "
                    "or GRAPHIFY_WORKTREE_MAX_AGE_DAYS)")
+    p.add_argument("--switch-margin-min", type=float,
+                   default=float(os.environ.get("GRAPHIFY_WORKTREE_SWITCH_MARGIN_MIN", DEFAULT_SWITCH_MARGIN_MIN)),
+                   help="keep the listed worktree until a rival is this many minutes more recent "
+                   f"(default {DEFAULT_SWITCH_MARGIN_MIN:g}, or GRAPHIFY_WORKTREE_SWITCH_MARGIN_MIN)")
     p.add_argument("--explain", action="store_true", help="list every candidate and why it was or was not picked")
     p.add_argument("--quiet", action="store_true", help="with --write, print only when the file changes")
     return p.parse_args(argv)
@@ -434,7 +473,11 @@ def main(argv: list[str]) -> int:
         canonicals = canonical_names(before, after)
         if not canonicals:
             raise RegenError(f"no canonical re-includes found in {args.template or ignore_file}")
-        sel = select(scan_root, canonicals, args.max_age_days, now)
+        # The incumbents come from the block as it stands on disk, also when
+        # --template supplies the rest of the file.
+        listed = frozenset(n.casefold() for n in block_entries(live_text))
+        sel = select(scan_root, canonicals, args.max_age_days, now,
+                     listed=listed, switch_margin_s=max(args.switch_margin_min, 0.0) * 60)
         entries = sorted((c.name for c in sel.picks.values()), key=str.casefold)
         new_text = render_file(base_text, entries)
     except (RegenError, OSError, UnicodeDecodeError) as exc:
@@ -442,7 +485,8 @@ def main(argv: list[str]) -> int:
         return 1
 
     if not args.write:
-        print(f"# scan root: {scan_root}  (max age {args.max_age_days:g} days)", file=sys.stderr)
+        print(f"# scan root: {scan_root}  (max age {args.max_age_days:g} days, "
+              f"switch margin {args.switch_margin_min:g} min)", file=sys.stderr)
         report(sel, now, args.explain, sys.stderr)
         sys.stdout.write(render_block(entries, "\n"))
         return 0

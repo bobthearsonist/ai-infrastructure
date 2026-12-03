@@ -325,6 +325,8 @@ Worktrees are flat siblings of their clone (`platform-my-feature/` next to `plat
 - is on a branch. Detached worktrees hold review checkouts, test fleets and mid-rebase states, and fleets are created in batches that would all look equally fresh.
 - still exists, and was active in the last 14 days (`--max-age-days`, or `GRAPHIFY_WORKTREE_MAX_AGE_DAYS`).
 
+The worktree the block lists now keeps its place, while it is still eligible, until a rival was active more than 60 minutes after it (`--switch-margin-min`, or `GRAPHIFY_WORKTREE_SWITCH_MARGIN_MIN`). Without that margin, two sessions working in two worktrees of one repo would swap the entry, and force an incremental rebuild, on every commit. A listed worktree that stops being eligible is replaced at once.
+
 Activity is the time of the last entry in the worktree's HEAD reflog, which every commit, checkout, reset, merge and rebase appends to. File modification times are no use here: `git gc` rewrites the reflogs of every worktree of a repo at once, a commit never touches the worktree's `HEAD` file, and `git status` touches the index of any worktree an editor has open.
 
 When it runs:
