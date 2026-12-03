@@ -203,6 +203,22 @@ commit_file "$WS/alpha" src/J.cs
 mv "$WS/graphify-out.off" "$WS/graphify-out"
 expect "no graphify-out under the scan root means no graph to update" ""
 
+# A rebase replays several commits: post-commit stays quiet while it runs, and
+# post-rewrite names every file the replayed commits touched, in one launch.
+g -C "$WS/alpha" checkout -q -b topic
+commit_file "$WS/alpha" src/R1.cs
+commit_file "$WS/alpha" src/R2.cs
+commit_file "$WS/alpha" src/R3.cs
+g -C "$WS/alpha" checkout -q main
+commit_file "$WS/alpha" src/M.cs
+g -C "$WS/alpha" checkout -q topic
+: > "$REC"
+g -C "$WS/alpha" rebase -q main
+expect "a rebase indexes every replayed commit's files once" "LAUNCH
+ alpha/src/R1.cs
+ alpha/src/R2.cs
+ alpha/src/R3.cs"
+
 # ---------------------------------------------------------------------------
 echo "Part 2: the launch path, list refresh and rebuild mode"
 
