@@ -207,6 +207,20 @@ g -C "$WS/alpha-listed" merge -q --ff-only side
 expect "merge in a listed worktree indexes the merged files" "LAUNCH
  alpha-listed/src/H.cs"
 
+# Activity that changes no files can still make an unlisted worktree its
+# repo's most recent one, or put a detached one on a branch.
+g -C "$WS/alpha-unlisted" checkout -q -b unlisted-2
+expect "a new branch in an unlisted worktree refreshes the list" "LAUNCH"
+
+g -C "$WS/alpha-unlisted" commit -q --allow-empty -m empty
+expect "an empty commit in an unlisted worktree refreshes the list" "LAUNCH"
+
+g -C "$WS/alpha-detached" switch -q -c was-detached
+expect "a detached worktree put on a branch refreshes the list" "LAUNCH"
+
+g -C "$WS/alpha-listed" checkout -q -b listed-2
+expect "a new branch in a listed worktree launches nothing" ""
+
 echo y >> "$WS/alpha/src/A.cs"
 g -C "$WS/alpha" commit -q -a --amend --no-edit
 expect "amend in the canonical repo indexes it from post-commit and post-rewrite" "LAUNCH

@@ -336,7 +336,7 @@ When it runs:
 
 - At the start of every hook-launched rebuild. git has no hook for `git worktree remove`, so this is also where removed worktrees drop out.
 - On `git worktree add`, from post-checkout.
-- On a commit, checkout, merge or rewrite in a worktree that is on a branch but not listed; that activity may make it its repo's most recent worktree. Its files are indexed only once the block lists it.
+- On a commit, checkout, merge or rewrite in a worktree that is on a branch but not listed; that activity may make it its repo's most recent worktree. This includes events that change no files, such as `git checkout -b`, an empty commit, or `git switch -c` in a detached worktree. Its files are indexed only once the block lists it.
 
 When the block changes, the script first writes `graphify-out/.worktree_list_changed`. The next rebuild sees it and runs graphify's incremental mode, which extracts a newly listed worktree in full and evicts a dropped one. An ordinary hook rebuild re-extracts only the files a commit touched, which would never bring in the rest of a new worktree.
 

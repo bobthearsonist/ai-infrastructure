@@ -52,7 +52,10 @@ CHANGED=$(printf '%s\n' $_NEW_SHAS |
     git diff-tree --no-commit-id --name-only -r --root -m --stdin 2>/dev/null)
 # Dedupe + drop blanks
 CHANGED=$(printf '%s\n' "$CHANGED" | grep -v '^[[:space:]]*$' | sort -u)
-[ -z "$CHANGED" ] && exit 0
 
+# An empty change set goes on too: a reword that changes no files is still
+# activity that can make an unlisted worktree its repo's most recent one.
+# graphify_index_changes then refreshes the managed list, and launches
+# nothing for a checkout already listed.
 graphify_index_changes "post-rewrite/$1" "$CHANGED"
 # graphify-workspace-hook-end

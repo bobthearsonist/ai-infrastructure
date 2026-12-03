@@ -35,7 +35,10 @@ else
     # No ORIG_HEAD (unusual) — fall back to last commit.
     CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git diff --name-only HEAD 2>/dev/null)
 fi
-[ -z "$CHANGED" ] && exit 0
 
+# An empty change set goes on too: a merge that changes no files is still
+# activity that can make an unlisted worktree its repo's most recent one.
+# graphify_index_changes then refreshes the managed list, and launches
+# nothing for a checkout already listed.
 graphify_index_changes "post-merge" "$CHANGED"
 # graphify-workspace-hook-end
