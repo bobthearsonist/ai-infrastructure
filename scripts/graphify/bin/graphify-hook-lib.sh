@@ -121,11 +121,14 @@ EOF
     echo "refresh $_gwt_name"
 }
 
-# graphify_index_changes <label> <changed-newline-list>
+# graphify_index_changes <label> <changed-newline-list> [new]
 #   Feeds the changed files of the checkout git is running in to the workspace
 #   graph. <changed> holds repo-relative paths; <label> names the event in the
 #   terminal message. An empty change set still refreshes the managed
 #   worktree list for an unlisted worktree (a newly added one, for example).
+#   "new" says the checkout was just created (post-checkout from an all-zero
+#   HEAD): if its directory is already indexed, it asks for an incremental
+#   pass, because the graph may hold a previous checkout of that directory.
 graphify_index_changes() {
     _gic_label="$1"
     _gic_changed="$2"
@@ -141,6 +144,16 @@ graphify_index_changes() {
             ;;
         *) return 0 ;;
     esac
+    if [ "${3:-}" = "new" ]; then
+        # A listed worktree removed and added again at the same path, on
+        # another branch, leaves the list unchanged, so nothing else would
+        # evict the old branch's nodes. There is no diff to name the files,
+        # and the incremental pass compares the whole tree with graphify's
+        # manifest. The marker survives a busy lock until a pass clears it.
+        graphify_request_incremental "$_gic_root" "$_gic_name checked out anew"
+        graphify_launch_rebuild "" "$_gic_root"
+        return 0
+    fi
     # Make the paths workspace-relative, and drop graphify-out/: it holds this
     # tool's own output, and indexing it would feed the graph back into itself.
     _gic_paths=$(printf '%s\n' "$_gic_changed" |
@@ -154,6 +167,17 @@ graphify_index_changes() {
         echo "[graphify-workspace] $_gic_name ($_gic_label): launching background rebuild (log: ${HOME}/.cache/graphify-workspace-rebuild.log)"
     fi
     graphify_launch_rebuild "$_gic_paths" "$_gic_root"
+}
+
+# graphify_request_incremental <scan_root> <reason>
+#   Writes graphify-out/.worktree_list_changed, which makes the next rebuild an
+#   incremental pass (see graphify-workspace-rebuild.py). Same format as the
+#   list regenerator writes: a nonce, then the reason. Written to a temp name
+#   and renamed, so a rebuild never reads half a marker.
+graphify_request_incremental() {
+    _gri_m="$1/graphify-out/.worktree_list_changed"
+    printf '%s-%s %s\n' "$(date +%s)" "$$" "$2" > "$_gri_m.$$.tmp" 2>/dev/null &&
+        mv -f "$_gri_m.$$.tmp" "$_gri_m" 2>/dev/null
 }
 
 # --- python detection -------------------------------------------------------

@@ -73,13 +73,13 @@ if [ "$HOOK_ROLE" = "post-checkout" ]; then
             ;;
         *)
             # An all-zero prev-HEAD means the checkout was just created: `git
-            # worktree add` or a fresh clone. There is no diff to index, but a
-            # new worktree becomes its repo's most recently active one, so the
-            # empty change set still asks for the managed worktree list to be
-            # regenerated (graphify_index_changes does that for an unlisted
-            # worktree). A fresh clone's initial indexing stays a manual
-            # one-shot.
+            # worktree add` or a fresh clone. There is no diff to index. A new
+            # worktree becomes its repo's most recently active one, so an
+            # unlisted one asks for the managed list to be regenerated; one
+            # created at a path the list already names asks for an
+            # incremental pass (graphify_index_changes handles both).
             CHANGED=""
+            NEW_CHECKOUT=new
             ;;
     esac
 else
@@ -87,5 +87,5 @@ else
     [ -z "$CHANGED" ] && exit 0
 fi
 
-graphify_index_changes "$HOOK_ROLE" "$CHANGED"
+graphify_index_changes "$HOOK_ROLE" "$CHANGED" "${NEW_CHECKOUT:-}"
 # graphify-workspace-hook-end

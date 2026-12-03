@@ -337,6 +337,8 @@ When it runs:
 
 When the block changes, the script first writes `graphify-out/.worktree_list_changed`. The next rebuild sees it and runs graphify's incremental mode, which extracts a newly listed worktree in full and evicts a dropped one. An ordinary hook rebuild re-extracts only the files a commit touched, which would never bring in the rest of a new worktree.
 
+The hooks write the same marker when a listed directory is checked out anew: a listed worktree removed and added again at the same path on another branch leaves the block unchanged, but the graph still holds the old branch's files.
+
 To see what it would write, and why, without changing anything:
 
 ```bash

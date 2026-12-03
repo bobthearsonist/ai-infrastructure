@@ -219,6 +219,25 @@ expect "a rebase indexes every replayed commit's files once" "LAUNCH
  alpha/src/R2.cs
  alpha/src/R3.cs"
 
+# A listed worktree removed and added again on another branch keeps its entry,
+# so the list does not change; the graph still holds the old branch's files.
+MARKER=$WS/graphify-out/.worktree_list_changed
+g -C "$WS/alpha" worktree remove --force "$WS/alpha-listed"
+rm -f "$MARKER"
+: > "$REC"
+g -C "$WS/alpha" worktree add -q -b relisted "$WS/alpha-listed"
+expect "re-creating a listed worktree launches a rebuild" "LAUNCH"
+if grep -q ' alpha-listed checked out anew$' "$MARKER" 2>/dev/null; then
+    ok "re-creating a listed worktree asks for an incremental pass"
+else
+    bad "re-creating a listed worktree asks for an incremental pass"
+fi
+rm -f "$MARKER"
+g -C "$WS/alpha" worktree add -q -b fresh2 "$WS/alpha-fresh2"
+if [ ! -f "$MARKER" ]; then ok "adding an unlisted worktree leaves the incremental request to the list refresh"
+else bad "adding an unlisted worktree leaves the incremental request to the list refresh"; fi
+: > "$REC"
+
 # ---------------------------------------------------------------------------
 echo "Part 2: the launch path, list refresh and rebuild mode"
 
