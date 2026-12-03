@@ -487,6 +487,9 @@ wait "$DEAD"
 # the _gwl_test_point at which a second contender acts, once: it replaces the
 # lock with a fresh one owned by LIVE, or at "acquired" claims the directory
 # the first contender has just made.
+#
+# LOCK_TEST_FAIL_STAMP=1 makes every ts write fail, and LOCK_TEST_FAIL_CLAIM=1
+# the first pid claim, as when a scanner holds the file.
 cat > "$T/contender.sh" <<'EOF'
 . "$LOCK_TEST_LIB"
 _gwl_test_point() {
@@ -501,6 +504,16 @@ _gwl_test_point() {
         echo "$LOCK_TEST_LIVE" > "$_gwl_lock/pid"
     fi
 }
+if [ -n "${LOCK_TEST_FAIL_STAMP:-}" ]; then
+    _gwl_stamp_ts() { return 1; }
+fi
+if [ -n "${LOCK_TEST_FAIL_CLAIM:-}" ]; then
+    _real_claim=0
+    _gwl_claim_pid() {
+        [ "$_real_claim" = 1 ] || { _real_claim=1; return 1; }
+        ( set -C; echo "$_gwl_self" > "$_gwl_lock/pid" ) 2>/dev/null
+    }
+fi
 critical() {
     ( set -C; : > "$LOCK_TEST_WS/active" ) 2>/dev/null || echo OVERLAP >> "$LOCK_TEST_REC"
     sleep "${LOCK_TEST_HOLD:-0}"
@@ -562,6 +575,18 @@ check "a directory another contender claimed first is not ours" "| lock pid=LIVE
 rm -rf "$L"
 contend release
 check "release leaves a lock that changed hands alone" "RAN | lock pid=LIVE | graves=0"
+
+# The pid claim decides ownership; a ts that cannot be written must not leave
+# a lock behind that blocks rebuilds until the TTL.
+rm -rf "$L"
+export LOCK_TEST_FAIL_STAMP=1; contend ""; unset LOCK_TEST_FAIL_STAMP
+check "a failed ts write still takes and releases the lock" "RAN | no lock | graves=0"
+
+rm -rf "$L"
+export LOCK_TEST_FAIL_CLAIM=1; contend ""; unset LOCK_TEST_FAIL_CLAIM
+check "a directory left with no pid by a failed claim is cleared and retaken" "RAN | no lock | graves=0"
+grep -q "lost the rebuild lock while taking it" "$T/contender.log" &&
+    ok "the failed claim is logged" || bad "the failed claim is logged"
 
 # Several real contenders against one stale lock, each holding it for a
 # second: the critical sections must never overlap, and none may be dropped.

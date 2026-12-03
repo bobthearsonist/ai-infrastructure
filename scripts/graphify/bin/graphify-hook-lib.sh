@@ -321,6 +321,24 @@ _gwl_restore() {
     fi
 }
 
+# _gwl_drop_unclaimed: our mkdir succeeded but our pid claim did not stick. A
+# directory under the lock name that still has no pid is most likely ours, its
+# pid write having failed, and left there it would block every rebuild for
+# GRAPHIFY_LOCK_TTL. Remove it the way release does: rename it, check what the
+# rename caught, then delete it or put it back.
+_gwl_drop_unclaimed() {
+    _gwl_read_pid "$_gwl_lock"
+    [ -z "$_gwl_rp" ] && [ -d "$_gwl_lock" ] || return 0
+    _gwl_new_grave
+    mv "$_gwl_lock" "$_gwl_grave" 2>/dev/null || return 0
+    _gwl_read_pid "$_gwl_grave"
+    if [ -z "$_gwl_rp" ] || [ "$_gwl_rp" = "$_gwl_self" ]; then
+        _gwl_rmlock "$_gwl_grave"
+    else
+        _gwl_restore "$_gwl_grave" "$_gwl_rp"
+    fi
+}
+
 # Where a test makes a second contender act at the worst possible moment:
 # "stale" (a lock was just judged stale), "takeover" (its pid was re-read and
 # the rename is next), "acquired" (our mkdir succeeded; ts and pid are next)
@@ -336,8 +354,10 @@ _gwl_contend() {
     _gwl_read_pid "$_gwl_lock"
     _gwl_pid=$_gwl_rp
     if [ -n "$_gwl_pid" ] && [ "$_gwl_pid" = "$_gwl_self" ]; then
-        _gwl_stamp_ts && return 2
-        return 1
+        # The pid decides ownership; a ts that fails to write reads as fresh
+        # while we are alive.
+        _gwl_stamp_ts || :
+        return 2
     fi
     # _gwl_pid is already sanitized, which the timestamp logic below relies on
     # to decide whether an unreadable ts means "live holder" or "mid-acquire".
@@ -490,17 +510,24 @@ graphify_with_lock() {
             # first would instead expose "pid, no ts", which reads as a lock of
             # unknown — and therefore assumed enormous — age.
             #
+            # A failed ts write is not fatal: a lock whose pid is alive reads as
+            # fresh without one, and the heartbeat writes it again. Windows
+            # refuses the rename into ts now and then, while a scanner holds
+            # the file.
+            _gwl_stamp_ts || :
             # The directory alone does not make us the owner (see "lock
-            # ownership" above). If the writes fail or the pid does not read
-            # back as ours, a contender renamed the directory away or claimed
-            # it first, and we wait like any other contender.
-            if _gwl_stamp_ts && _gwl_claim_pid; then
+            # ownership" above). If the pid does not read back as ours, a
+            # contender renamed the directory away or claimed it first, or our
+            # write failed; we clear a directory left with no pid, and wait
+            # like any other contender.
+            if _gwl_claim_pid; then
                 _gwl_read_pid "$_gwl_lock"
                 if [ "$_gwl_rp" = "$_gwl_self" ]; then
                     _gwl_held=1
                     break
                 fi
             fi
+            _gwl_drop_unclaimed
             echo "[graphify-workspace] lost the rebuild lock while taking it; waiting"
         else
             _gwl_contend
