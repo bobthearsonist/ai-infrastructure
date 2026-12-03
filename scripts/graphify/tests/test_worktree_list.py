@@ -54,6 +54,7 @@ class Fixture:
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=str(cfg), GIT_CONFIG_NOSYSTEM="1",
                         GRAPHIFY_SKIP_HOOK="1")
         self.env.pop("GRAPHIFY_WORKTREE_MAX_AGE_DAYS", None)
+        self.env.pop("GRAPHIFY_WORKTREE_SWITCH_MARGIN_MIN", None)
         (self.root / ".graphifyignore").write_text(IGNORE_TEMPLATE, encoding="utf-8", newline="\n")
 
     def git(self, *args: str, days_ago: float = 0, cwd: Path | None = None) -> str:
@@ -157,6 +158,74 @@ class SelectionTests(unittest.TestCase):
             self.assertTrue(b.exists())
         finally:
             f.cleanup()
+
+
+HOUR = 1 / 24  # in days, for days_ago
+
+
+class HysteresisTests(unittest.TestCase):
+    """The listed worktree keeps its place until a rival is clearly more recent."""
+
+    def setUp(self) -> None:
+        f = self.f = Fixture()
+        self.alpha = f.repo("alpha")
+        f.repo("beta")
+        f.repo("Gamma")
+
+    def tearDown(self) -> None:
+        self.f.cleanup()
+
+    def list_(self, *names: str) -> None:
+        block = "".join(f"!{n}/\n" for n in names)
+        text = IGNORE_TEMPLATE.replace("!stale-entry/\n", block)
+        (self.f.root / ".graphifyignore").write_text(text, encoding="utf-8", newline="\n")
+
+    def pick(self, *args: str) -> list[str]:
+        r = self.f.run("--dry-run", "--explain", *args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.stderr = r.stderr
+        return self.f.entries(r.stdout)
+
+    def test_rival_within_the_margin_does_not_displace_the_listed_worktree(self) -> None:
+        self.f.worktree(self.alpha, self.f.root / "alpha-a", days_ago=2 * HOUR)
+        self.f.worktree(self.alpha, self.f.root / "alpha-b", days_ago=1.5 * HOUR)
+        self.list_("alpha-a")
+        self.assertEqual(self.pick(), ["alpha-a"])
+        self.assertIn("kept: alpha-b", self.stderr)
+        # Without an incumbent the most recent one wins as before.
+        self.list_()
+        self.assertEqual(self.pick(), ["alpha-b"])
+
+    def test_rival_beyond_the_margin_takes_over(self) -> None:
+        self.f.worktree(self.alpha, self.f.root / "alpha-a", days_ago=3 * HOUR)
+        self.f.worktree(self.alpha, self.f.root / "alpha-b", days_ago=1 * HOUR)
+        self.list_("alpha-a")
+        self.assertEqual(self.pick(), ["alpha-b"])
+
+    def test_margin_can_be_set_by_environment_or_option(self) -> None:
+        self.f.worktree(self.alpha, self.f.root / "alpha-a", days_ago=2 * HOUR)
+        self.f.worktree(self.alpha, self.f.root / "alpha-b", days_ago=1.5 * HOUR)
+        self.list_("alpha-a")
+        self.assertEqual(self.pick("--switch-margin-min", "10"), ["alpha-b"])
+        self.f.env["GRAPHIFY_WORKTREE_SWITCH_MARGIN_MIN"] = "10"
+        try:
+            self.assertEqual(self.pick(), ["alpha-b"])
+        finally:
+            del self.f.env["GRAPHIFY_WORKTREE_SWITCH_MARGIN_MIN"]
+
+    def test_ineligible_listed_worktree_is_replaced_at_once(self) -> None:
+        a = self.f.worktree(self.alpha, self.f.root / "alpha-a", days_ago=2 * HOUR)
+        self.f.worktree(self.alpha, self.f.root / "alpha-b", days_ago=1.9 * HOUR)
+        self.list_("alpha-a")
+        self.assertEqual(self.pick(), ["alpha-a"])
+        # Detaching is fresh activity, but a detached worktree is not eligible.
+        self.f.git("-C", str(a), "checkout", "-q", "--detach")
+        self.assertEqual(self.pick(), ["alpha-b"])
+        # Nor is one that is gone, however recently it was listed.
+        self.f.git("-C", str(a), "checkout", "-q", "alpha-a")
+        self.assertEqual(self.pick(), ["alpha-a"])
+        shutil.rmtree(a)
+        self.assertEqual(self.pick(), ["alpha-b"])
 
 
 class WriteTests(unittest.TestCase):
