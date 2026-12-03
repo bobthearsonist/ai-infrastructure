@@ -302,8 +302,9 @@ Each hook launches a detached shell that:
 2. Takes the workspace mutex: an atomic `mkdir` of `graphify-out/.rebuild.lock.d` holding `pid` and a `ts` heartbeat refreshed every 30 s. A holder that has died, or stayed silent for `GRAPHIFY_LOCK_TTL` (3600 s), is taken over. Because renames act on the lock's name, a contender owns the lock only once its exclusively created `pid` reads back as its own. A takeover checks the pid right before and right after renaming the stale lock away, and puts back a live lock it caught by mistake.
 3. Waits up to `GRAPHIFY_LOCK_WAIT` (120 s). If the lock stays busy it appends its paths to `graphify-out/.pending_changes` (and touches `.pending_incremental` when an incremental pass is pending) and exits. A launch with no paths, made only for a pending incremental pass, does not wait: it touches `.pending_incremental` at once.
 4. Runs `graphify-workspace-rebuild.py`, which calls `_rebuild_code`. graphify takes its own lock (`graphify-out/.rebuild.lock`), merges `.pending_changes` into the pass, and afterwards drains anything queued meanwhile, up to 20 more passes.
+5. If a rebuild with paths fails, graphify has already drained them. The script appends its own paths to `.pending_changes` again and writes `graphify-out/.worktree_list_changed`, so the next launch, even one with no paths, runs an incremental pass. That pass also finds paths that other requests queued, because a failed rebuild does not update graphify's manifest. An incremental pass that fails keeps the marker until one succeeds.
 
-So concurrent commits are combined, never run in parallel, and never dropped.
+So concurrent commits are combined, never run in parallel, and never dropped. A failed rebuild is redone by the next launch.
 
 To run a manual rebuild through the same path, so it waits for a running hook rebuild instead of racing it:
 
@@ -339,7 +340,7 @@ When it runs:
 
 When the block changes, the script first writes `graphify-out/.worktree_list_changed`. The next rebuild sees it and runs graphify's incremental mode, which extracts a newly listed worktree in full and evicts a dropped one. An ordinary hook rebuild re-extracts only the files a commit touched, which would never bring in the rest of a new worktree.
 
-The hooks write the same marker when a listed directory is checked out anew: a listed worktree removed and added again at the same path on another branch leaves the block unchanged, but the graph still holds the old branch's files.
+The hooks write the same marker when a listed directory is checked out anew: a listed worktree removed and added again at the same path on another branch leaves the block unchanged, but the graph still holds the old branch's files. The rebuild script writes it too, after a failed rebuild (see Rebuild locking).
 
 To see what it would write, and why, without changing anything:
 

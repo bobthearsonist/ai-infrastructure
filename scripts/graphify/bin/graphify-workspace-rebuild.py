@@ -17,8 +17,8 @@ Environment:
 In auto mode the .worktree_list_changed marker asks for an incremental pass:
 the manifest diff extracts a newly listed worktree in full and the ignore-rule
 sweep evicts a dropped one. graphify-worktree-list.py writes it when the
-managed list changes, and the hooks write it when a listed directory is
-checked out anew. Otherwise only the changed paths are re-extracted, which
+managed list changes, the hooks write it when a listed directory is checked
+out anew, and this script writes it when a path rebuild fails. Otherwise only the changed paths are re-extracted, which
 never brings a newly listed worktree's untouched files into the graph.
 """
 
@@ -29,10 +29,12 @@ import os
 import re
 import signal
 import sys
+import time
 from pathlib import Path
 
 MARKER = Path("graphify-out") / ".worktree_list_changed"
 GRAPH = Path("graphify-out") / "graph.json"
+PENDING = Path("graphify-out") / ".pending_changes"
 
 
 def log(msg: str) -> None:
@@ -67,6 +69,32 @@ def clear_marker(seen: str) -> None:
             MARKER.unlink()
     except OSError:
         pass
+
+
+def keep_for_next_launch(changed: list[Path], has_incremental: bool) -> None:
+    """Make sure the next launch redoes the work of a failed path rebuild.
+
+    graphify drains .pending_changes once it holds its lock, so a run that
+    then fails has used up its own paths and any that other requests queued.
+    Put its own paths back, and where graphify can derive a change set, leave
+    the marker: the next launch, even one with no paths, then runs an
+    incremental pass, which finds the rest because a failed rebuild does not
+    update graphify's manifest.
+    """
+    try:
+        PENDING.parent.mkdir(parents=True, exist_ok=True)
+        with open(PENDING, "a", encoding="utf-8") as fh:
+            fh.write("".join(f"{os.fspath(p)}\n" for p in changed))
+        if has_incremental:
+            tmp = MARKER.with_name(f"{MARKER.name}.{os.getpid()}.tmp")
+            tmp.write_text(f"{time.time_ns()}-{os.getpid()} retry after a failed rebuild\n",
+                           encoding="utf-8")
+            os.replace(tmp, MARKER)
+            log("the next launch runs an incremental pass to redo this change set")
+        else:
+            log("queued the change set again for the next rebuild")
+    except OSError as exc:
+        log(f"could not keep the change set for the next launch: {exc}")
 
 
 # --- graphify internals ------------------------------------------------------
@@ -111,8 +139,11 @@ def main() -> int:
         log(f"unknown GRAPHIFY_REBUILD_MODE={mode!r}; expected auto, incremental or full")
         return 2
 
+    has_incremental = False
+    in_workspace = False
     try:
         os.chdir(workspace)
+        in_workspace = True
         marker = read_marker()
         has_incremental = engine_has_incremental()
         requested = mode
@@ -154,11 +185,17 @@ def main() -> int:
         else:
             log(f"{len(changed)} file(s) changed; rebuilding workspace graph at {workspace}")
             ok = engine_rebuild(changed=changed, force=force)
+            if not ok:
+                keep_for_next_launch(changed, has_incremental)
         if ok and marker is not None and mode in ("full", "incremental"):
             clear_marker(marker)
         return 0 if ok else 1
     except Exception as exc:
         log(f"rebuild failed: {exc}")
+        # An incremental pass keeps its marker until it succeeds; a path
+        # rebuild needs its paths kept.
+        if in_workspace and mode == "auto" and changed:
+            keep_for_next_launch(changed, has_incremental)
         return 1
 
 
