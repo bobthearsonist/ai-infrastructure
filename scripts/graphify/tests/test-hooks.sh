@@ -104,15 +104,21 @@ if [ -z "$SRC_BIN" ]; then
     # run against a hand-edited live file must say those lines get replaced.
     mkdir -p "$T/ws0"
     cp "$HERE/../workspace.graphifyignore" "$T/ws0/.graphifyignore"
-    if sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run 2>&1 |
-        grep -q "outside the managed block"; then
+    sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run > "$T/install0.log" 2>&1
+    if grep -q "outside the managed block" "$T/install0.log"; then
         bad "install says nothing about an allowlist that matches the template"
     else
         ok "install says nothing about an allowlist that matches the template"
     fi
     echo '!hand-added/' >> "$T/ws0/.graphifyignore"
-    if sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run 2>&1 |
-        grep -q "would replace those lines"; then
+    _tmp_before=$(ls "${TMPDIR:-/tmp}" | grep -c '^graphifyignore\.')
+    sh "$HERE/../install.sh" --bin "$SRC_BIN" --scan-root "$T/ws0" --dry-run > "$T/install0.log" 2>&1
+    if [ "$(ls "${TMPDIR:-/tmp}" | grep -c '^graphifyignore\.')" = "$_tmp_before" ]; then
+        ok "an install dry run leaves no temp file behind"
+    else
+        bad "an install dry run leaves no temp file behind"
+    fi
+    if grep -q "would replace those lines" "$T/install0.log"; then
         ok "install says it replaces hand edits outside the managed block"
     else
         bad "install says it replaces hand edits outside the managed block"
