@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Rebuild the workspace graph; run by graphify-hook-lib.sh under its rebuild lock.
+
+Never run this directly: the mutex lives in the shell library
+(graphify_with_lock), and an unlocked rebuild can race another writer. To run
+a manual rebuild through the same path, set GRAPHIFY_REBUILD_MODE and call
+graphify_launch_rebuild (see docs/graphify-workspace-setup.md).
+
+Environment:
+  GRAPHIFY_WORKSPACE_PATH  workspace root (the graph is <root>/graphify-out)
+  GRAPHIFY_CHANGED         newline-separated workspace-relative changed paths
+  GRAPHIFY_REBUILD_MODE    auto (default), incremental or full
+  GRAPHIFY_FORCE           1/true/yes lets the rebuilt graph shrink
+  GRAPHIFY_REBUILD_TIMEOUT seconds before the rebuild is aborted (default 600;
+                           needs SIGALRM, so it has no effect on Windows)
+
+In auto mode a pending worktree-list change (the .worktree_list_changed marker
+that graphify-worktree-list.py writes) asks for an incremental pass: the
+manifest diff extracts a newly listed worktree in full and the ignore-rule
+sweep evicts a dropped one. Otherwise only the changed paths are re-extracted,
+which never brings a newly listed worktree's untouched files into the graph.
+"""
+
+from __future__ import annotations
+
+import inspect
+import os
+import signal
+import sys
+from pathlib import Path
+
+MARKER = Path("graphify-out") / ".worktree_list_changed"
+
+
+def log(msg: str) -> None:
+    print(f"[graphify-workspace] {msg}", flush=True)
+
+
+def read_marker() -> str | None:
+    try:
+        return MARKER.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+def clear_marker(seen: str) -> None:
+    # Remove only the marker this pass acted on. A list change written while
+    # the rebuild ran carries a new nonce and must survive for the next pass.
+    try:
+        if MARKER.read_text(encoding="utf-8") == seen:
+            MARKER.unlink()
+    except OSError:
+        pass
+
+
+def main() -> int:
+    workspace = os.environ.get("GRAPHIFY_WORKSPACE_PATH", ".")
+    changed = [Path(p.strip()) for p in os.environ.get("GRAPHIFY_CHANGED", "").splitlines() if p.strip()]
+    mode = os.environ.get("GRAPHIFY_REBUILD_MODE", "auto").strip().lower() or "auto"
+    force = os.environ.get("GRAPHIFY_FORCE", "").lower() in ("1", "true", "yes")
+    if mode not in ("auto", "incremental", "full"):
+        log(f"unknown GRAPHIFY_REBUILD_MODE={mode!r}; expected auto, incremental or full")
+        return 2
+
+    try:
+        os.chdir(workspace)
+        from graphify.watch import _apply_resource_limits, _rebuild_code
+
+        marker = read_marker()
+        has_incremental = "incremental" in inspect.signature(_rebuild_code).parameters
+        if mode == "auto":
+            if marker is not None and has_incremental:
+                mode = "incremental"
+            elif marker is not None:
+                log("the worktree list changed, but this graphify has no incremental mode; "
+                    "run a full rebuild to bring the new list into the graph")
+        if mode == "incremental" and not has_incremental:
+            log("this graphify has no incremental mode; use GRAPHIFY_REBUILD_MODE=full")
+            return 1
+        if mode == "auto" and not changed:
+            return 0
+
+        _apply_resource_limits()
+        timeout = int(os.environ.get("GRAPHIFY_REBUILD_TIMEOUT", "600"))
+        if timeout > 0 and hasattr(signal, "SIGALRM"):
+            def _expire(*_):
+                raise TimeoutError(f"rebuild exceeded {timeout}s")
+            signal.signal(signal.SIGALRM, _expire)
+            signal.alarm(timeout)
+
+        if mode == "full":
+            log(f"full rebuild of the workspace graph at {workspace}")
+            ok = _rebuild_code(Path("."), force=force)
+        elif mode == "incremental":
+            why = marker.split(" ", 1)[-1].strip() if marker else "requested"
+            log(f"incremental rebuild of the workspace graph at {workspace} (worktree list: {why})")
+            # The manifest diff covers this event's changed paths as well.
+            ok = _rebuild_code(Path("."), incremental=True, force=force)
+        else:
+            log(f"{len(changed)} file(s) changed; rebuilding workspace graph at {workspace}")
+            ok = _rebuild_code(Path("."), changed_paths=changed, force=force)
+        if ok and marker is not None and mode in ("full", "incremental"):
+            clear_marker(marker)
+        return 0 if ok else 1
+    except Exception as exc:
+        log(f"rebuild failed: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
