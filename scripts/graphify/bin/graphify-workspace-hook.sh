@@ -69,7 +69,6 @@ if [ "$HOOK_ROLE" = "post-checkout" ]; then
             # actually changed would never be reindexed and the graph would
             # silently drift away from the tree.
             CHANGED=$(git diff --name-only "$CHECKOUT_PREV_HEAD" "$CHECKOUT_NEW_HEAD" 2>/dev/null)
-            [ -z "$CHANGED" ] && exit 0
             ;;
         *)
             # An all-zero prev-HEAD means the checkout was just created: `git
@@ -84,8 +83,11 @@ if [ "$HOOK_ROLE" = "post-checkout" ]; then
     esac
 else
     CHANGED=$(git diff --name-only HEAD~1 HEAD 2>/dev/null || git diff --name-only HEAD 2>/dev/null)
-    [ -z "$CHANGED" ] && exit 0
 fi
 
+# An empty change set goes on too: `git checkout -b`, `git switch -c` in a
+# detached worktree or an empty commit is activity that can make an unlisted
+# worktree its repo's most recent one. graphify_index_changes then refreshes
+# the managed list, and launches nothing for a checkout already listed.
 graphify_index_changes "$HOOK_ROLE" "$CHANGED" "${NEW_CHECKOUT:-}"
 # graphify-workspace-hook-end
