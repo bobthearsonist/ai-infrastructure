@@ -61,28 +61,32 @@ Claude Code speaks streamable HTTP natively, so it connects to [mcpx](../mcps/mc
 }
 ```
 
-Or from the CLI:
-
-```bash
-claude mcp add -t http -s user mcpx http://127.0.0.1:9000/mcp \
-  -H "x-lunar-consumer-tag: claude-code" \
-  -H "x-lunar-api-key: <AUTH_KEY from mcps/mcpx/secrets/mcpx-auth.env>"
-```
+Edit the JSON, or have a script copy the key in from the env file. Don't pass the real key to `claude mcp add -H`: it would sit in the process list while the command runs and in your shell history afterwards.
 
 Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `::1` first, where `wslrelay` holds the port and resets the connection.
 
-#### Copilot CLI, OpenCode and VS Code (native HTTP)
+#### Copilot, OpenCode and VS Code (native HTTP)
 
 The same two headers, in each client's own shape. The tag must be a consumer in `mcps/mcpx/app.yaml`, which decides the tools the client sees.
 
 | Client | File | Entry | Tag |
 | --- | --- | --- | --- |
-| Copilot CLI | `~/.copilot/mcp-config.json` | `mcpServers.mcpx`: `"type": "http"`, `url`, `headers` | `copilot-cli` |
+| Copilot CLI and VS Code's Copilot harness | `~/.copilot/mcp-config.json` (`$COPILOT_HOME` if set) | `mcpServers.mcpx`: `"type": "http"`, `url`, `headers` | `copilot-cli` |
 | OpenCode | `~/.config/opencode/opencode.json` | `mcp.mcpx`: `"type": "remote"`, `url`, `headers` | `opencode` |
-| VS Code | `Code/User/mcp.json` (`%APPDATA%`, `~/Library/Application Support`) | `servers.mcpx`: `"type": "http"`, `url`, `headers` | `vscode-copilot` |
-| VS Code Insiders | `Code - Insiders/User/mcp.json` | as VS Code | `vscode-insiders-copilot` |
+| VS Code Local harness (deprecated) | `Code/User/mcp.json`, `Code - Insiders/User/mcp.json` (`%APPDATA%`, `~/Library/Application Support`) | `servers.mcpx`: `"type": "http"`, `url`, `headers` | `vscode-copilot`, `vscode-insiders-copilot` |
+
+VS Code's Copilot harness reads the Copilot CLI file directly, so one entry serves both and both get the `copilot-cli` tools. The profile `mcp.json` is the editor-managed format of the Local harness, which VS Code deprecates and removes in February 2027; the Copilot harness reads it only through editor forwarding. See [VS Code's MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration).
 
 Prefer these native entries to an `npx mcp-remote` bridge, which would carry the key on its command line (see Claude Desktop below).
+
+#### Troubleshooting a client
+
+| Symptom | Look at |
+| --- | --- |
+| Every mcpx tool missing, `ECONNRESET` | `docker ps` for `mcpx` and `mcpx-ssl-proxy`, then whether the URL says `localhost` |
+| 401, or `Dynamic Client Registration rejected ... Cannot POST /register` | the `x-lunar-api-key` header is missing or wrong |
+| One client sees fewer tools than another | that consumer's `allow` list in `mcps/mcpx/app.yaml` |
+| `mcpx-ssl-proxy` restarting, or mcpx logging `AUTH_KEY is required when auth is enabled` | containers older than `docker-compose.yml`, or `secrets/mcpx-auth.env` missing: see [Operational notes](../mcps/mcpx/readme.md#operational-notes) |
 
 Remote HTTPS MCP servers (e.g. a local Profisee instance's `https://<host>/<instance>/mcp/` endpoint, authenticated with an `x-api-key` header) use the same `type: http` shape. Claude Code validates TLS against the Windows certificate store as well as its bundled CAs (`CLAUDE_CODE_CERT_STORE` defaults to `bundled,system`), so a self-signed IIS certificate that Windows trusts needs no `NODE_TLS_REJECT_UNAUTHORIZED=0`.
 
