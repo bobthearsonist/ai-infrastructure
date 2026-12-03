@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 
 MARKER = Path("graphify-out") / ".worktree_list_changed"
+GRAPH = Path("graphify-out") / "graph.json"
 
 
 def log(msg: str) -> None:
@@ -114,6 +115,7 @@ def main() -> int:
         os.chdir(workspace)
         marker = read_marker()
         has_incremental = engine_has_incremental()
+        requested = mode
         if mode == "auto":
             if marker is not None and has_incremental:
                 mode = "incremental"
@@ -124,6 +126,14 @@ def main() -> int:
             log("this graphify has no incremental mode; use GRAPHIFY_REBUILD_MODE=full")
             return 1
         if mode == "auto" and not changed:
+            return 0
+        if requested == "auto" and not GRAPH.is_file():
+            # The first build is a manual one. A path rebuild with no graph
+            # would write a graph of just these files, and graphify would
+            # record the whole scan in its manifest, so that first build would
+            # then find nothing to do; an incremental one would run in full.
+            log(f"no graph at {workspace}/{GRAPH.as_posix()} yet; build it first with "
+                f"graphify update {workspace}")
             return 0
 
         timeout = int(os.environ.get("GRAPHIFY_REBUILD_TIMEOUT", "600"))

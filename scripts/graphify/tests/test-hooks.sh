@@ -144,6 +144,7 @@ export GRAPHIFY_HOOK_BIN="$BIN"
 WS=$T/ws1
 export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
 mkdir -p "$WS/graphify-out"
+echo '{}' > "$WS/graphify-out/graph.json"
 cat > "$WS/.graphifyignore" <<'EOF'
 */
 !alpha/
@@ -225,6 +226,12 @@ mv "$WS/graphify-out" "$WS/graphify-out.off"
 commit_file "$WS/alpha" src/J.cs
 mv "$WS/graphify-out.off" "$WS/graphify-out"
 expect "no graphify-out under the scan root means no graph to update" ""
+
+# graphify-out can be a junction that always exists; only the graph counts.
+mv "$WS/graphify-out/graph.json" "$WS/graphify-out/graph.json.off"
+commit_file "$WS/alpha" src/J2.cs
+mv "$WS/graphify-out/graph.json.off" "$WS/graphify-out/graph.json"
+expect "a graphify-out with no graph.json means no graph to update" ""
 
 # A rebase replays several commits: post-commit stays quiet while it runs, and
 # post-rewrite names every file the replayed commits touched, in one launch.
@@ -331,6 +338,7 @@ EOF
         WS=$1
         export GRAPHIFY_SCAN_ROOT_OVERRIDE="$WS"
         mkdir -p "$WS/graphify-out"
+        echo '{}' > "$WS/graphify-out/graph.json"
         cat > "$WS/.graphifyignore" <<'EOF'
 */
 !beta/
@@ -359,6 +367,20 @@ REBUILD incremental"
 REBUILD paths beta-work/src/K.cs" "beta-work/src/K.cs"
         expect "changed paths with an unchanged list rebuild just those paths$2" "REGEN rc=0
 REBUILD paths beta-work/src/K.cs"
+
+        # The script guards too, for a launch that skipped the hooks' check.
+        LOG=$HOME/.cache/graphify-workspace-rebuild.log
+        _before=$(grep -c "no graph at" "$LOG")
+        mv "$WS/graphify-out/graph.json" "$WS/graphify-out/graph.json.off"
+        launch_and_wait "REGEN rc=0" "beta-work/src/K2.cs"
+        _i=0
+        while [ "$(grep -c "no graph at" "$LOG")" -le "$_before" ] && [ "$_i" -lt 20 ]; do
+            sleep 0.5; _i=$((_i + 1))
+        done
+        mv "$WS/graphify-out/graph.json.off" "$WS/graphify-out/graph.json"
+        expect "with no graph.json the rebuild leaves the first build to a manual run$2" "REGEN rc=0"
+        if [ "$(grep -c "no graph at" "$LOG")" -gt "$_before" ]; then ok "the log says the graph is missing$2"
+        else bad "the log says the graph is missing$2"; fi
 
         g -C "$WS/beta" worktree remove --force "$WS/beta-work"
         launch_and_wait "REGEN rc=0

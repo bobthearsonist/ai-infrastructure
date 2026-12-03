@@ -133,8 +133,12 @@ graphify_index_changes() {
     _gic_label="$1"
     _gic_changed="$2"
     _gic_root=$(graphify_resolve_scan_root)
-    # No graph yet: the initial build is a manual one-shot.
-    [ -d "$_gic_root/graphify-out" ] || return 0
+    # No graph yet: the initial build is a manual one-shot. Test the graph, not
+    # the directory: graphify-out may be a junction that always exists, and a
+    # path rebuild with no graph writes a graph of just those files while
+    # graphify records the whole scan in its manifest, so a later
+    # `graphify update` would find nothing to do and the graph stays partial.
+    [ -f "$_gic_root/graphify-out/graph.json" ] || return 0
     _gic_target=$(graphify_workspace_target "$_gic_root")
     case "$_gic_target" in
         "index "*) _gic_name=${_gic_target#index } ;;
