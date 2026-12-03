@@ -299,7 +299,7 @@ Key behaviors:
 Each hook launches a detached shell that:
 
 1. Regenerates the worktree list (outside the lock; the write is atomic and idempotent).
-2. Takes the workspace mutex: an atomic `mkdir` of `graphify-out/.rebuild.lock.d` holding `pid` and a `ts` heartbeat refreshed every 30 s. A holder that has died, or stayed silent for `GRAPHIFY_LOCK_TTL` (3600 s), is taken over.
+2. Takes the workspace mutex: an atomic `mkdir` of `graphify-out/.rebuild.lock.d` holding `pid` and a `ts` heartbeat refreshed every 30 s. A holder that has died, or stayed silent for `GRAPHIFY_LOCK_TTL` (3600 s), is taken over. Because renames act on the lock's name, a contender owns the lock only once its exclusively created `pid` reads back as its own. A takeover checks the pid right before and right after renaming the stale lock away, and puts back a live lock it caught by mistake.
 3. Waits up to `GRAPHIFY_LOCK_WAIT` (120 s). If the lock stays busy it appends its paths to `graphify-out/.pending_changes` (and touches `.pending_incremental` when the worktree list changed) and exits.
 4. Runs `graphify-workspace-rebuild.py`, which calls `_rebuild_code`. graphify takes its own lock (`graphify-out/.rebuild.lock`), merges `.pending_changes` into the pass, and afterwards drains anything queued meanwhile, up to 20 more passes.
 
