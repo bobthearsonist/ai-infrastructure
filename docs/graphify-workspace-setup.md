@@ -361,6 +361,19 @@ graphify has no public rebuild API, so `bin/graphify-workspace-rebuild.py` calls
 
 If one was renamed or re-signed, adapt those two functions and reinstall. `tests/test-hooks.sh` runs against a stub with the same signature, so it cannot detect such a change.
 
+Then check that graphify's own rebuild lock still excludes a second holder. Hook rebuilds do not rely on it, since they hold the mutex described under Rebuild locking, but a `graphify update` run by hand does not take that mutex, and graphify's lock is all that keeps it from racing a hook rebuild:
+
+```bash
+"$(. ~/.local/bin/graphify-hook-lib.sh && graphify_detect_python)" -c "
+import pathlib, tempfile, graphify.watch as w
+with tempfile.TemporaryDirectory() as d:
+    with w._rebuild_lock(pathlib.Path(d)) as a, w._rebuild_lock(pathlib.Path(d)) as b:
+        print('graphify lock works' if a and not b else 'NO LOCK: a graphify update can race the hooks')
+"
+```
+
+If it prints `NO LOCK`, or `_rebuild_lock` is gone, stop running `graphify update` by hand while hooks may fire; use the manual one-liner under Rebuild locking, which takes the mutex.
+
 ---
 
 ## Data flow on commit
