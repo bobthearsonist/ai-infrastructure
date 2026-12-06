@@ -455,6 +455,22 @@ REBUILD incremental"
             else bad "the retry cleared the marker ($_how)$2"; fi
         done
 
+        # A change set too large for the environment of a new process is
+        # queued, and the launch asks for an incremental pass instead.
+        export GRAPHIFY_CHANGED_MAX_BYTES=30
+        launch_and_wait "REGEN rc=0
+REBUILD incremental" "beta-work/src/N1.cs
+beta-work/src/N2.cs"
+        unset GRAPHIFY_CHANGED_MAX_BYTES
+        expect "a change set over the size limit becomes an incremental pass$2" "REGEN rc=0
+REBUILD incremental"
+        if [ "$(grep -c "N[12].cs" "$WS/graphify-out/.pending_changes" 2>/dev/null)" = 2 ]; then
+            ok "the oversized change set is queued$2"
+        else
+            bad "the oversized change set is queued$2"
+        fi
+        rm -f "$WS/graphify-out/.pending_changes"
+
         g -C "$WS/beta" worktree remove --force "$WS/beta-work"
         launch_and_wait "REGEN rc=0
 REBUILD incremental" "beta/src/L.cs"
