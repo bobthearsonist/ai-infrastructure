@@ -310,6 +310,8 @@ Each hook launches a detached shell that:
 
 So concurrent commits are combined, never run in parallel, and never dropped. A failed rebuild is redone by the next launch.
 
+The paths reach the detached shell and Python through the environment, and a process whose environment is too large does not start (about 1.5 MB of paths failed on Windows). A change set over 256 KB (`GRAPHIFY_CHANGED_MAX_BYTES`), from a large merge or rebase, is therefore appended to `.pending_changes` and run as an incremental pass instead.
+
 To run a manual rebuild through the same path, so it waits for a running hook rebuild instead of racing it:
 
 ```bash

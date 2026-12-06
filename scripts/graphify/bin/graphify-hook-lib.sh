@@ -694,6 +694,8 @@ graphify_queue_pending() {
 # Env: GRAPHIFY_REBUILD_MODE  auto (default) | incremental | full, passed to
 #                             graphify-workspace-rebuild.py; set it to run a
 #                             manual rebuild through this same locked path.
+#      GRAPHIFY_CHANGED_MAX_BYTES (default 262144) a larger change set is
+#                             queued and turned into an incremental pass.
 graphify_launch_rebuild() {
     _changed="$1"
     _ws="$2"
@@ -702,6 +704,19 @@ graphify_launch_rebuild() {
     # Every other filesystem call in this function is silenced; without this one
     # a failure here prints raw mkdir noise into the user's git output.
     mkdir -p "$(dirname "$_log")" 2>/dev/null || true
+
+    # The change set reaches the detached shell and Python through the
+    # environment, and a process whose environment is too large does not
+    # start: about 1.5 MB of paths (some 25,000) failed here, with nothing run
+    # and nothing queued. A change set that large is better served by an
+    # incremental pass, which derives it from graphify's manifest; the paths
+    # are also queued for an engine without one.
+    if [ "${#_changed}" -gt "${GRAPHIFY_CHANGED_MAX_BYTES:-262144}" ]; then
+        _glr_n=$(graphify_queue_pending "$_ws" "$_changed") || _glr_n=0
+        graphify_request_incremental "$_ws" "$_glr_n changed paths, too many to pass to a rebuild"
+        echo "[graphify-workspace] $_glr_n changed paths are too many to pass on; queued them and asked for an incremental pass" >> "$_log" 2>/dev/null || true
+        _changed=""
+    fi
 
     # A deferred rebuild is recoverable; a dropped one is not. This used to be
     # `|| return 0`, which reported success, logged nothing, and discarded the
