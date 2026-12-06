@@ -140,6 +140,19 @@ if [ -z "$SRC_BIN" ]; then
     fi
 fi
 
+# pwd -P reports a folder under an MSYS mount (Temp is /tmp) by whichever
+# spelling it was entered with, so the scan-root check must compare native
+# paths or every hook under such a root silently does nothing.
+if command -v cygpath >/dev/null 2>&1; then
+    if ( . "$SRC_BIN/graphify-hook-lib.sh"
+         _n=$(cygpath -m /tmp)
+         graphify_same_dir "$_n" "$(graphify_bash_path "$_n")" ); then
+        ok "a folder under an MSYS mount matches its /c/ spelling"
+    else
+        bad "a folder under an MSYS mount matches its /c/ spelling"
+    fi
+fi
+
 echo "Part 1: which paths each event indexes"
 
 BIN=$T/bin1

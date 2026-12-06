@@ -50,9 +50,14 @@ graphify_native_path() {
 
 # graphify_same_dir <a> <b> -- true when both name the same directory, after
 # resolving links and ignoring case (Windows paths are case-insensitive).
+# pwd -P keeps an MSYS mount spelling: a folder under the Temp directory reads
+# /tmp/x when entered as C:/.../Temp/x but /c/.../Temp/x when entered that way,
+# so both sides are compared in their native C:/ form.
 graphify_same_dir() {
     _gsd_a=$(cd "$1" 2>/dev/null && pwd -P) || return 1
     _gsd_b=$(cd "$2" 2>/dev/null && pwd -P) || return 1
+    _gsd_a=$(graphify_native_path "$_gsd_a")
+    _gsd_b=$(graphify_native_path "$_gsd_b")
     [ "$_gsd_a" = "$_gsd_b" ] && return 0
     [ "$(printf '%s' "$_gsd_a" | tr '[:upper:]' '[:lower:]')" = \
       "$(printf '%s' "$_gsd_b" | tr '[:upper:]' '[:lower:]')" ]
