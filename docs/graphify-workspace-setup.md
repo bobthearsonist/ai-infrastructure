@@ -39,93 +39,9 @@ You can run **both** on one machine. The two modes don't interfere — they live
 
 ## Architecture
 
-![Architecture diagram](./graphify-workspace-setup-architecture.svg)
+See the [Graphify setup diagrams](../scripts/graphify/README.md#graphify-setup-diagrams) for worktree-aware indexing, workspace vs. per-repo graphs, and what happens on commit.
 
-```plantuml
-@startuml
-!theme plain
-skinparam backgroundColor #FEFEFE
-skinparam roundCorner 8
-skinparam defaultFontName "Segoe UI"
-skinparam defaultFontSize 11
-skinparam shadowing false
-skinparam linetype ortho
-skinparam nodesep 18
-skinparam ranksep 28
-skinparam packageStyle frame
-
-' --- 3 semantic colors: work (blue), solo (green), config (purple) ---
-skinparam rectangle {
-  BackgroundColor<<work>>    #BBDEFB
-  BorderColor<<work>>        #1565C0
-  FontColor<<work>>          #0D47A1
-  BackgroundColor<<solo>>    #C8E6C9
-  BorderColor<<solo>>        #2E7D32
-  FontColor<<solo>>          #1B5E20
-  BackgroundColor<<cfg>>     #E1BEE7
-  BorderColor<<cfg>>         #6A1B9A
-  FontColor<<cfg>>           #4A148C
-  BackgroundColor<<agent>>   #ECEFF1
-  BorderColor<<agent>>       #455A64
-  FontColor<<agent>>         #263238
-}
-
-skinparam package {
-  BackgroundColor<<headerCfg>>  #F3E5F5
-  BorderColor<<headerCfg>>      #8E24AA
-  BackgroundColor<<colWork>>    #F5FAFF
-  BorderColor<<colWork>>        #1565C0
-  BackgroundColor<<colSolo>>    #F5FBF5
-  BorderColor<<colSolo>>        #2E7D32
-}
-
-' === TOP: shared config (single source of truth) ===
-package "Config — ~/ai/local.yaml + .graphifyignore" <<headerCfg>> {
-  rectangle "**scan_root**\nwhere graphify walks" <<cfg>> as cfg_scan
-  rectangle "**output_dir**\nwhere graph.json lives" <<cfg>> as cfg_out
-  rectangle "**.graphifyignore**\nat scan_root\nallowlist of coupled repos" <<cfg>> as cfg_ignore
-  cfg_scan -[hidden]right- cfg_out
-  cfg_out  -[hidden]right- cfg_ignore
-}
-
-' === LEFT COLUMN: workspace pattern (coupled cluster) ===
-package "Workspace pattern — coupled cluster" <<colWork>> {
-  rectangle "**Coupled repos**\nA, B, C ... in scan_root" <<work>> as src_w
-  rectangle "**Workspace hook**\ngraphify-workspace-hook.sh\n(custom, reads scan_root)" <<work>> as hook_w
-  rectangle "**Workspace graph**\noutput_dir/graph.json\ncross-repo edges preserved" <<work>> as art_w
-  src_w  -[#1565C0,thickness=2]down-> hook_w : on commit
-  hook_w -[#1565C0,thickness=2]down-> art_w  : rebuild (AST)
-}
-
-' === RIGHT COLUMN: per-repo pattern (standalone) ===
-package "Per-repo pattern — standalone repos" <<colSolo>> {
-  rectangle "**Standalone repo**\nX (independent)" <<solo>> as src_s
-  rectangle "**Default hook**\ngraphify hook install\n(per-repo)" <<solo>> as hook_s
-  rectangle "**Per-repo graph**\n<repo>/graphify-out/graph.json\nisolated, no cross-repo edges" <<solo>> as art_s
-  src_s  -[#2E7D32,thickness=2]down-> hook_s : on commit
-  hook_s -[#2E7D32,thickness=2]down-> art_s  : rebuild (AST)
-}
-
-' === BOTTOM: shared consumer ===
-rectangle "**AI agents** — Claude Code, Cursor, Copilot\n/graphify query · /graphify path · /graphify explain" <<agent>> as agents
-
-' --- config drives both patterns ---
-cfg_scan   -[#6A1B9A,dashed]down-> src_w   : "filters via\n.graphifyignore"
-cfg_out    -[#6A1B9A,dashed]down-> art_w   : "routes via\njunction"
-
-' --- both patterns serve the agent layer ---
-art_w -[#455A64]down-> agents
-art_s -[#455A64]down-> agents
-
-legend bottom right
-  |<#BBDEFB> **Workspace** — coupled cluster (one shared graph) |
-  |<#C8E6C9> **Per-repo** — standalone (one graph per repo) |
-  |<#E1BEE7> **Config** — single source of truth for both patterns |
-  | Hooks run AST-only — no LLM key needed at runtime |
-endlegend
-
-@enduml
-```
+The hooks normally re-index only changed files. When the allowlist changes, the next rebuild indexes newly selected worktrees in full and drops any that are no longer selected. The patched engine keeps explicitly allowed worktrees in the scan, so canonical checkouts and selected branches contribute to the same graph. See [Worktrees](#worktrees) for the selection rules.
 
 ---
 
@@ -384,48 +300,7 @@ If it prints `NO LOCK`, or `_rebuild_lock` is gone, stop running `graphify updat
 
 ## Data flow on commit
 
-![Data flow on commit](./graphify-workspace-setup-flow.svg)
-
-```plantuml
-@startuml
-!theme plain
-skinparam backgroundColor #FEFEFE
-skinparam defaultFontName "Segoe UI"
-skinparam defaultFontSize 11
-
-actor "You" as user
-
-participant "git commit" as git
-participant "post-commit hook" as hook
-participant "yq" as yq
-participant "local.yaml" as cfg
-database "background\nrebuild" as bg
-database "graph.json\n(via junction)" as graph
-
-user -> git: commit changes
-activate git
-git -> hook: fires
-activate hook
-hook -> yq: read graphify.scan_root
-yq -> cfg: query
-cfg --> yq: scan_root path
-yq --> hook: path
-hook -> hook: prefix changed paths\nwith repo name
-hook -> bg: nohup detached invocation
-deactivate hook
-git --> user: commit returns immediately
-deactivate git
-bg -> bg: chdir(scan_root)
-bg -> bg: _rebuild_code(\n  ".",\n  changed_paths=workspace_paths\n)
-bg -> graph: write incrementally
-note right of graph
-  Junction:
-  scan_root/graphify-out
-    → output_dir/graphify-out
-  So writes land at output_dir.
-end note
-@enduml
-```
+See [Data flow on commit](../scripts/graphify/README.md#data-flow-on-commit) in the Graphify README.
 
 ---
 
