@@ -15,14 +15,18 @@ skinparam backgroundColor #FEFEFE
 skinparam componentStyle rectangle
 skinparam defaultFontName Consolas
 
-title AI Infrastructure Architecture\n(each component = 1 Docker container; nested boxes = processes inside their parent container)
+title AI Infrastructure Architecture\n(Host sessions and files are separate from container services)
 
-' === AI Clients ===
-package "AI Clients" as clients #E3F2FD {
-  [Claude Code] as claude_code
-  [VS Code Copilot] as vscode
-  [Claude Desktop] as claude
-  [Cline / Other] as other
+' === Host ===
+package "Host" as host #FFF9C4 {
+  package "AI sessions" as clients #E3F2FD {
+    [Claude Code] as claude_code
+    [VS Code Copilot] as vscode
+    [Claude Desktop] as claude
+    [Cline / Other] as other
+  }
+  rectangle "<b>Graphify workspace builder</b>\nGit hooks launch a host Python process\nIndexes repos and selected worktrees" as graphify_builder #FFF59D
+  artifact "<b>Graphify index</b>\ngraphify-out/graph.json" as graphify_file #FFF59D
 }
 
 ' === LLM Proxy (standalone, implicit default network) ===
@@ -81,7 +85,7 @@ package "Code Intelligence" as code_intel #ECEFF1 {
     component "repo-watcher-work\n(sidecar, :gpu image)" as repo_watcher_work #FFE0B2
     component "repo-watcher-public\n(sidecar, :gpu image)" as repo_watcher_public #FFE0B2
   }
-  component "<b>graphify</b>\nCLI + MCP + Claude skill\n<b>structural — AST / call graph</b>\n[host-side, NOT containerized]" as graphify #FFF59D
+  component "<b>Graphify MCP container</b>\nServes the index over Streamable HTTP\nOptional; outside the Compose stack" as graphify_mcp #FFE0B2
 }
 
 ' === Backing Services ===
@@ -100,7 +104,7 @@ package "Observability (ai-shared)" as observability #E1F5FE {
 
 ' === Connections ===
 
-' Clients linked as a GROUP (arrows leave the AI Clients box, not individual clients).
+' Clients linked as a GROUP (arrows leave the AI sessions box, not individual clients).
 ' LLM API — all clients route through Context Lens (rollout in progress); two entry paths:
 clients --> context_lens : LLM API\nANTHROPIC_BASE_URL :4040
 clients --> mitmproxy    : LLM API\nHTTPS_PROXY :8080
@@ -109,11 +113,14 @@ mitmproxy --> context_lens : POST /api/ingest :4041
 ' MCP — every client connects to one gateway implementation
 clients --> gateways : MCP
 
-' Host-side stdio MCP (Claude Code, via Claude skill; not through a gateway)
-clients ..> graphify : stdio MCP\n(Claude Code)
+' Local Graphify queries do not go through the MCP gateway.
+clients .right.> graphify_file : local CLI queries
+graphify_builder -down-> graphify_file : builds / updates
+graphify_file .down.> graphify_mcp : mounted index\n(read by MCP)
 
 ' Layout anchors ONLY (invisible): keep the four client boxes spread across the TOP,
 ' exactly as the old per-client edges did. Visible arrows above stay group-level.
+other       -[hidden]right- graphify_file
 claude_code -[hidden]-> gateways
 vscode      -[hidden]-> gateways
 claude      -[hidden]-> gateways
@@ -172,8 +179,8 @@ legend right
   | <#FFECB3> | stdio process **inside** a stdio-proxy |
   | <#BCAAA4> | mcp-status sidecar (health poller) |
   | <#FFCC80> | Shared MCP container (running) |
-  | <#FFE0B2> | Shared MCP / sidecar container (available) |
-  | <#FFF59D> | Host-side tool (NOT containerized) |
+  | <#FFE0B2> | MCP / sidecar container (available) |
+  | <#FFF59D> | Host-side tool or data (not a container) |
   | <#CE93D8> | Backing Service container |
   | <#81D4FA> | Observability container |
   | <#E0E0E0> | Inactive |
@@ -384,7 +391,7 @@ These are NOT part of the Compose stack — they install on the host directly (C
 
 | Tool | Type | Role | Status |
 | ---- | ---- | ---- | ------ |
-| [graphify](https://github.com/safishamsi/graphify) | CLI + MCP + Claude skill | Structural code-graph (Tree-sitter AST → call/dep graph, community detection). Complements qdrant code collections — structural queries vs semantic similarity. Supports dual-mode deployment: workspace graph for coupled repo clusters + per-repo graphs for standalone repos. See [graphify-workspace-setup.md](docs/graphify-workspace-setup.md) for full setup. | ✅ Available via `uv tool install graphifyy` |
+| [graphify](scripts/graphify/README.md#graphify-setup-diagrams) | CLI + MCP + Claude skill | Structural code-graph (Tree-sitter AST → call/dep graph, community detection). Complements qdrant code collections — structural queries vs semantic similarity. Supports dual-mode deployment: workspace graph for coupled repo clusters + per-repo graphs for standalone repos. | ✅ Available via `uv tool install graphifyy` |
 
 ## Quick Start
 
