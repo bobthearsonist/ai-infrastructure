@@ -4,10 +4,8 @@ Configuration for connecting AI clients to the MCP infrastructure.
 
 ## Shared Workspace Hooks
 
-The [graphify hook bundle](graphify-hooks/.claude/hooks/README.md) contains
-portable Claude Code and Copilot CLI reminders, deployment instructions, and a
-deterministic regression suite. These are workspace settings, not plugin hooks;
-updating them does not require a plugin version bump.
+The Graphify reminder hooks moved to the public `ai` repo as the
+[graphify-reminders plugin](https://github.com/bobthearsonist/ai/blob/main/plugins/graphify-reminders/README.md).
 
 ## MCP Config File Locations
 
