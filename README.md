@@ -391,7 +391,7 @@ These are NOT part of the Compose stack — they install on the host directly (C
 
 | Tool | Type | Role | Status |
 | ---- | ---- | ---- | ------ |
-| [graphify](scripts/graphify/README.md#graphify-setup-diagrams) | CLI + MCP + Claude skill | Structural code-graph (Tree-sitter AST → call/dep graph, community detection). Complements qdrant code collections — structural queries vs semantic similarity. Supports dual-mode deployment: workspace graph for coupled repo clusters + per-repo graphs for standalone repos. | ✅ Available via `uv tool install graphifyy` |
+| [graphify](https://github.com/bobthearsonist/ai/blob/main/scripts/graphify/README.md) | CLI + MCP + Claude skill | Structural code-graph (Tree-sitter AST → call/dep graph, community detection). Complements qdrant code collections — structural queries vs semantic similarity. Supports dual-mode deployment: workspace graph for coupled repo clusters + per-repo graphs for standalone repos. | ✅ Available via `uv tool install graphifyy` |
 
 ## Quick Start
 

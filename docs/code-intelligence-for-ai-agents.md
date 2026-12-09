@@ -331,7 +331,7 @@ As of 2026-06, the working setup on this stack uses **[graphify](https://github.
 - Auto-rebuild via git post-commit hooks (AST-only — no LLM key needed at runtime)
 - Generic config-driven setup so others can replicate on their own scope split
 
-Implementation guide: **[graphify-workspace-setup.md](./graphify-workspace-setup.md)**
+Implementation guide: **[Graphify workspace tooling (ai repo)](https://github.com/bobthearsonist/ai/blob/main/scripts/graphify/README.md)**
 
 This does **not** solve the Roslyn-grade C# call hierarchy problem this doc surveys — graphify is Tree-sitter-based, so it's accurate for symbols but won't resolve overloads, generics, or DI registrations. It's a pragmatic 80% solution that's actually shipping today. The LSP/SCIP options here remain the future answer for the harder 20%.
 
