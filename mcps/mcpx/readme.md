@@ -52,9 +52,18 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 `fantastical` and `amazon-orders` are launchd LaunchAgents on the host, **this
 machine only** — see `mcps/fantastical/` and `mcps/amazon-orders/`. They are not
 containers and are not on `ai-shared`; mcpx reaches them via
-`host.docker.internal`. Restarting either one orphans mcpx's upstream SSE session
-to it, after which its tools fail with `-32602` until mcpx is bounced
-(`docker restart mcpx` is fine — see below).
+`host.docker.internal`. Both bridges are supergateway 3.3.0, and a restart on
+either side of the link behaves differently per backend:
+
+| Restarted   | What mcpx does | fantastical | amazon-orders |
+|-------------|----------------|-------------|---------------|
+| the bridge  | Its SSE client reconnects the stream to the new process without sending `initialize`, so pings pass and mcpx keeps the session. | Recovers: the helper answers requests on an uninitialized session. | Documented earlier, not re-tested: tools fail with `-32602` until mcpx is bounced (`docker restart mcpx` is fine — see below). |
+| mcpx        | Opens a new SSE session and sends `initialize`, retrying with backoff (2 s, 4 s, … capped at 10 min) indefinitely. | Recovers since `helper-per-session.mjs`. Before it, supergateway handed the new session a pooled helper that was still initialized, every attempt failed with `-32600 Server is already initialized`, and only `mcps/fantastical/manage.sh restart` cleared it. | Not tested. |
+
+In the mcpx log, `connection-failed` for `fantastical` with `Server is already
+initialized` means the bridge is running without that shim; `manage.sh restart`
+in `mcps/fantastical/` clears it and mcpx reconnects at its next retry. See
+`mcps/fantastical/readme.md`, "Failure history".
 
 > `docker restart mcpx` used to be unsafe and no longer is. While this service
 > ran with `privileged: true`, the entrypoint waited on an inner Docker-in-Docker

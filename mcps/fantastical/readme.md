@@ -38,6 +38,13 @@ all answered. Known quirks:
   calls answered in 1-2 s.
 - Run from a plain terminal shell or through a wrapper script, the helper can go
   silent. Launched by launchd or Claude Desktop it works.
+- Its parent process matters. Spawned by node (supergateway, or the node shim
+  below) every call answers. Spawned directly by Python (mcp-proxy, tested
+  2026-12-13 under launchd) it answers `initialize` and `tools/list`, but
+  `tools/call` never returns.
+- It answers requests on a session that never sent `initialize`, and rejects a
+  second `initialize` on the same process with `-32600 Server is already
+  initialized`.
 
 ## Why this one is different from every other MCP here
 
@@ -59,30 +66,56 @@ agentgateway / mcpx  (Linux VM containers)
         ▼
 host.docker.internal ──► macOS host :7013
         ▼
-   supergateway (launchd LaunchAgent)
-        └─ FantasticalMCP (helper inside Fantastical.app) ──► Fantastical.app
+   supergateway (launchd LaunchAgent), pool of up to 8 children
+        └─ helper-per-session.mjs (node shim, one per pool child)
+             └─ FantasticalMCP (helper inside Fantastical.app) ──► Fantastical.app
 ```
 
-## Bridge: supergateway (not mcp-proxy)
+## Bridge: supergateway + helper-per-session shim
 
-The rest of the repo standardizes on `sparfenyuk/mcp-proxy`, but the **host**
-toolchain has Node/npx and **no `uv`** (mcp-proxy is a Python tool). So this
-bridge uses [`supergateway`](https://github.com/supercorp-ai/supergateway):
+[`supergateway`](https://github.com/supercorp-ai/supergateway) runs through the
+`npx` already on the host. It does **not** exit when its stdio child dies, and
+`/healthz` always returns ok. Pinned to 3.3.0 with a pool of 8; the plist
+comments explain why. Use `manage.sh test`, which runs `initialize` +
+`tools/list` over SSE, not `/healthz`.
 
-- pure Node — runs through the `npx` already on the host, nothing to install.
-
-It does **not** exit when its stdio child dies, and `/healthz` always returns ok.
-Pinned to 3.3.0 with a pool of 8; the plist comments explain why. Use
-`manage.sh test`, which probes the MCP handshake, not `/healthz`.
+The pool child is `helper-per-session.mjs`, a small node shim that restarts the
+helper whenever a second `initialize` arrives, so a pool child that supergateway
+reuses behaves like a new one. Without it, an mcpx restart takes the backend down
+(see "Failure history").
 
 Command (baked into the plist):
 
 ```
 npx -y supergateway@3.3.0 \
-  --stdio /Applications/Fantastical.app/Contents/Helpers/FantasticalMCP.app/Contents/MacOS/FantasticalMCP \
+  --stdio "/opt/homebrew/bin/node <repo>/mcps/fantastical/helper-per-session.mjs \
+           /Applications/Fantastical.app/Contents/Helpers/FantasticalMCP.app/Contents/MacOS/FantasticalMCP" \
   --port 7013 --baseUrl http://host.docker.internal:7013 --healthEndpoint /healthz \
   --minConcurrency 1 --maxConcurrency 8
 ```
+
+The plist points at the shim in the main checkout
+(`~/Repositories/ai-infrastructure`), the same checkout the LaunchAgents symlink
+points at.
+
+### Why not mcp-proxy
+
+The rest of the repo uses `sparfenyuk/mcp-proxy`, and it now runs on the host
+(`uvx` is installed). It was tried on 2026-12-13 (0.15.2, on a spare port under
+launchd) and rejected for two reasons:
+
+- The helper's `tools/call` hangs when Python is its parent. Putting a node
+  pass-through between them fixes that.
+- mcp-proxy keeps one helper and answers each client's `initialize` itself, so
+  an mcpx restart is harmless. But after a **bridge** restart, mcpx's SSE client
+  reconnects the stream without re-initializing, and mcp-proxy's Python SDK
+  server rejects every request except `ping` on that session with `-32602`.
+  Pings keep passing, so mcpx never replaces the session. Reproduced with the
+  official TypeScript SDK client from a container.
+
+mcp-proxy in `--stateless` streamable HTTP mode would avoid both session
+problems, but it needs `type: streamable-http` and a new URL in
+`mcps/mcpx/mcp.json` and in agentgateway, plus a gateway restart.
 
 SSE is served at `/sse`; the message endpoint is advertised as a relative path,
 so the container→host hop resolves correctly without depending on `--baseUrl`.
@@ -92,7 +125,7 @@ so the container→host hop resolves correctly without depending on `--baseUrl`.
 ```bash
 ./manage.sh install     # symlink plist into ~/Library/LaunchAgents
 ./manage.sh start       # launchctl bootstrap
-./manage.sh test        # MCP handshake probe -> OK :7013
+./manage.sh test        # initialize + tools/list -> OK :7013 (initialize + tools/list: 7 tools)
 ```
 
 If macOS shows a calendar access prompt on the first tool call, allow it (GUI, can't
@@ -108,10 +141,72 @@ Requires **Fantastical** installed (the helper ships with it) and **Node 18+**
 | start  | `./manage.sh start`   | `compose up -d` |
 | stop   | `./manage.sh stop`    | `compose down` |
 | restart| `./manage.sh restart` | `compose restart` |
+| apply a plist edit | `./manage.sh reload` | `compose up -d` |
 | status | `./manage.sh status`  | `docker ps` + healthcheck |
+| liveness | `./manage.sh test`  | a real healthcheck |
 | logs   | `./manage.sh logs`    | `docker logs` |
 
-Logs: `~/Library/Logs/fantastical-mcp.{out,err}.log`.
+`restart` (`launchctl kickstart -k`) restarts the job with the plist launchd
+already loaded; after pulling a change to the plist, use `reload`.
+
+Logs: `~/Library/Logs/fantastical-mcp.{out,err}.log`. Session traffic, including
+`Server is already initialized` errors, is in the `.out.log`. That log has no
+timestamps; match it against `docker logs mcpx`.
+
+## Failure history
+
+### mcpx restart left fantastical down (fixed 2026-12-13)
+
+Symptom: after `docker restart mcpx`, mcpx logged `Failed to initiate client`
+for `fantastical` with `MCP error -32600: Invalid Request: Server is already
+initialized`, retried with backoff (2 s, 4 s, … capped at 10 min) and kept
+failing until `./manage.sh restart`. mcpx never gives up, so the backend just
+stays down: its log shows these failures every 10 minutes from 2026-11-28 until
+a reconnect on 2026-12-12. `./manage.sh test` passed the whole time, because
+it only checked for `event: endpoint`.
+
+Cause, in supergateway 3.3.0 `dist/gateways/stdioToSse.js` and
+`dist/lib/stdioProcessPool.js`:
+
+1. Every SSE connection takes a child with `pool.acquire()`, preferring an
+   idle one.
+2. On disconnect, `req.on('close')` calls `pool.release(child)`, which puts the
+   **still running, still initialized** child back on the idle list. This is
+   the normal close path (the log shows `Client disconnected`), not only an
+   aborted connection.
+3. The next SSE session gets that child and forwards its `initialize`. The
+   helper allows one `initialize` per process and answers `-32600`.
+4. Closing the failed session releases the same child again, so every retry
+   lands on it.
+
+Reproduced without touching mcpx: three sequential SSE sessions to `:7013`, each
+`initialize` then close. Session 1 OK, sessions 2 and 3 `Server is already
+initialized`. The same with the TypeScript SDK client from a container:
+4 of 4 connects failed on the unfixed bridge, 4 of 4 passed with the shim.
+
+Fix: `helper-per-session.mjs` restarts the helper when a second `initialize`
+arrives. Verified on a spare port with the shim config: repeated
+initialize/disconnect cycles (clean close and TCP reset), two concurrent
+sessions with tool calls, repeated `manage.sh test`, and a long-lived TS SDK
+client across a `kickstart -k` of the bridge (one failed request during the
+restart, then normal).
+
+Recovery if it happens anyway: `./manage.sh restart`. mcpx reconnects at its
+next retry, at most 10 minutes later; there is no need to restart mcpx.
+
+### Bridge restart
+
+Restarting this agent while mcpx is connected recovers by itself: mcpx's SSE
+client reconnects the stream to the new process without re-initializing, and
+the helper answers requests on a session that never sent `initialize`. Tested
+2026-12-13 with mcpx connected: a tool call through mcpx worked right after
+`./manage.sh restart`, with no mcpx restart.
+
+### Child pool exhaustion (mitigated 2026-09-19)
+
+3.3.0 leaks a pool slot on error-path disconnects and deadlocks once all slots
+are taken; `/healthz` still says ok. The pool of 8 buys weeks. `manage.sh test`
+reports it as no `event: endpoint`. The plist comments have the details.
 
 ## Gateway wiring
 

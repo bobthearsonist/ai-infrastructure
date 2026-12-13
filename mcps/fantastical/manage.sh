@@ -9,10 +9,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLIST_SRC="$HERE/${LABEL}.plist"
 PLIST_DST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 DOMAIN="gui/$(id -u)"
-PORT=7013
+PORT="${FANTASTICAL_MCP_PORT:-7013}"
 ERR_LOG="$HOME/Library/Logs/fantastical-mcp.err.log"
 
-usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|test}"; exit 1; }
+usage() { echo "usage: $0 {install|uninstall|start|stop|restart|reload|status|logs [N]|test}"; exit 1; }
 
 cmd="${1:-status}"
 case "$cmd" in
@@ -35,9 +35,20 @@ case "$cmd" in
     launchctl bootout "$DOMAIN/$LABEL"
     echo "booted out $LABEL"
     ;;
-  restart)           # ≈ compose restart
+  restart)           # ≈ compose restart (same plist; does NOT re-read it)
     launchctl kickstart -k "$DOMAIN/$LABEL"
     echo "kickstarted $LABEL"
+    ;;
+  reload)            # ≈ compose up -d after an edit: re-reads the plist
+    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+    # bootout returns before launchd has removed the job; bootstrapping too
+    # early fails with "5: Input/output error".
+    for _ in $(seq 1 20); do
+      launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+      sleep 0.5
+    done
+    launchctl bootstrap "$DOMAIN" "$PLIST_DST"
+    echo "reloaded $LABEL"
     ;;
   status)            # ≈ docker ps + healthcheck
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null \
@@ -49,39 +60,71 @@ case "$cmd" in
   logs)              # ≈ docker logs
     tail -n "${2:-50}" "$ERR_LOG"
     ;;
-  test)              # REAL liveness probe — see the warning below.
-    # Do NOT use /healthz as the pass condition. In both supergateway 3.4.3 and
-    # 3.3.0 the --healthEndpoint route is an unconditional `res.send('ok')` with
-    # no reference to the child process or the pool, so it returns ok even when
-    # the bridge is completely dead. It reported healthy for 12 days straight
-    # (2026-09-07 -> 09-19) while every SSE connection hung forever on an
-    # exhausted child pool. Probe the actual MCP handshake instead: a working
-    # bridge emits an `event: endpoint` line on /sse within a couple of seconds;
-    # an exhausted pool accepts the connection, logs it, and sends nothing.
+  test)              # REAL liveness probe: initialize + tools/list over SSE
+    # Do NOT use /healthz as the pass condition. In supergateway 3.3.0 the
+    # --healthEndpoint route is an unconditional `res.send('ok')` with no
+    # reference to the child pool, so it returns ok even when the bridge is
+    # dead. It reported healthy for 12 days straight (2026-09-07 -> 09-19)
+    # while every SSE connection hung forever on an exhausted child pool.
     #
-    # Wait for the port first (absorbs npx cold-start on a fresh boot).
+    # An `event: endpoint` line alone is not enough either: supergateway sends
+    # it before the helper is involved. On 2026-12-13 this check passed while
+    # every real client failed with "Server is already initialized". So run
+    # the handshake a gateway runs and wait for the helper's tool list. This
+    # is safe to repeat because helper-per-session.mjs restarts the helper on
+    # each new initialize.
+    #
+    # Wait for the port first (absorbs npx cold start on a fresh boot).
     for _ in $(seq 1 20); do
       curl -s --max-time 2 "http://localhost:$PORT/healthz" >/dev/null 2>&1 && break
       sleep 1
     done
-    # NOTE: capture first, match second. Do NOT pipe curl into grep here — this
-    # script runs `set -o pipefail`, and `curl --max-time` on an SSE stream always
-    # exits 28 (it is a stream; it never ends on its own), so a piped form reports
-    # FAIL even when the handshake succeeded. That exact bug gave a false FAIL on
-    # a perfectly healthy bridge while writing this check.
-    sse_out="$(curl -sN --max-time 8 "http://localhost:$PORT/sse" 2>/dev/null || true)"
-    case "$sse_out" in
-      *"event: endpoint"*)
-      echo "OK :$PORT (MCP handshake responded)"
-      ;;
-      *)
+    sse_out="$(mktemp)"
+    curl -sN --max-time 30 "http://127.0.0.1:$PORT/sse" >"$sse_out" 2>/dev/null &
+    sse_pid=$!
+    disown "$sse_pid" 2>/dev/null || true
+    trap 'kill "$sse_pid" 2>/dev/null || true; rm -f "$sse_out"' EXIT
+    wait_for() {  # wait_for <regex> <seconds>
+      for _ in $(seq 1 $(($2 * 4))); do
+        grep -qE "$1" "$sse_out" && return 0
+        sleep 0.25
+      done
+      return 1
+    }
+    if ! wait_for '^event: endpoint' 8; then
       echo "FAIL :$PORT — no 'event: endpoint' on /sse."
-      echo "  Port is listening and /healthz likely still says ok; that means the"
-      echo "  child pool is exhausted (3.3.0 leaks a slot per error-path"
-      echo "  disconnect and deadlocks once full). Recover with: $0 restart"
+      echo "  The child pool is probably exhausted (3.3.0 leaks a slot per"
+      echo "  error-path disconnect and deadlocks once full). Recover with: $0 restart"
       exit 1
-      ;;
-    esac
+    fi
+    wait_for '^data: ' 2 || true
+    # The endpoint may be absolute (with --baseUrl) or relative; keep the path.
+    endpoint="$(awk '/^event: endpoint/{getline; sub(/^data: /, ""); print; exit}' "$sse_out" \
+      | tr -d '\r' | sed -E 's#^https?://[^/]+##')"
+    post() {
+      curl -s -o /dev/null --max-time 10 -H 'Content-Type: application/json' \
+        -d "$1" "http://127.0.0.1:$PORT$endpoint"
+    }
+    post '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"manage.sh","version":"0"}}}'
+    if ! wait_for '"id":1[,}]' 15; then
+      echo "FAIL :$PORT — no answer to initialize. Recover with: $0 restart"
+      exit 1
+    fi
+    if grep -q 'already initialized' "$sse_out"; then
+      echo "FAIL :$PORT — 'Server is already initialized': a pool child was"
+      echo "  reused without helper-per-session.mjs. Recover with: $0 restart"
+      exit 1
+    fi
+    post '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+    post '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+    if wait_for '"inputSchema"' 20; then
+      n="$(grep -o '"inputSchema"' "$sse_out" | wc -l | tr -d ' ')"
+      echo "OK :$PORT (initialize + tools/list: $n tools)"
+    else
+      echo "FAIL :$PORT — initialize answered but tools/list did not."
+      echo "  The helper is hung. Recover with: $0 restart"
+      exit 1
+    fi
     ;;
   *) usage ;;
 esac

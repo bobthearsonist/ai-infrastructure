@@ -13,8 +13,10 @@
   This bridge wraps the stdio MCP as an SSE endpoint on :7013 so the Dockerized
   gateways (agentgateway, mcpx) can reach it via host.docker.internal:7013.
 
-  Host-specific paths (HOME, /opt/homebrew, user) are baked in deliberately:
-  this service is inherently tied to this Mac. Install via ./manage.sh install.
+  Host-specific paths (HOME, /opt/homebrew, user, the repo checkout) are baked
+  in deliberately: this service is inherently tied to this Mac. Install via
+  ./manage.sh install. After editing this file run ./manage.sh reload:
+  `restart` (kickstart) does not re-read the plist.
 -->
 <plist version="1.0">
 <dict>
@@ -37,10 +39,22 @@
              fatal one. Revisit if upstream merges PR #113 or #154. -->
         <string>supergateway@3.3.0</string>
         <string>--stdio</string>
-        <!-- On start the helper logs "MCP host identity unresolved: pid N has no
-             valid code signature" because Homebrew node is unsigned. It is
+        <!-- The pool child is helper-per-session.mjs, not the helper itself.
+             3.3.0 returns a child to the pool still initialized when its SSE
+             client disconnects, so the next client's initialize fails with
+             -32600 "Server is already initialized" and every retry lands on
+             the same child: after an mcpx restart the backend stayed down
+             until this agent was restarted. The shim starts a fresh helper
+             whenever a second initialize arrives. See its header and
+             readme.md, "Failure history".
+
+             supergateway runs this string through a shell; keep it free of
+             spaces in paths.
+
+             On start the helper logs "MCP host identity unresolved: pid N has
+             no valid code signature" because Homebrew node is unsigned. It is
              info-level only; tool calls still work. -->
-        <string>/Applications/Fantastical.app/Contents/Helpers/FantasticalMCP.app/Contents/MacOS/FantasticalMCP</string>
+        <string>/opt/homebrew/bin/node /Users/dislexicmofo/Repositories/ai-infrastructure/mcps/fantastical/helper-per-session.mjs /Applications/Fantastical.app/Contents/Helpers/FantasticalMCP.app/Contents/MacOS/FantasticalMCP</string>
         <string>--port</string>
         <string>7013</string>
         <string>--baseUrl</string>
