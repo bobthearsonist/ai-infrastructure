@@ -1,7 +1,9 @@
 services:
   flair-mcp:
     build: .
-    image: flair-mcp:a410057
+    # The fork commit is pinned once, in the Dockerfile; a commit-named tag here would drift
+    # from it on every Renovate bump.
+    image: flair-mcp:local
     container_name: flair-mcp
     restart: unless-stopped
     mem_limit: 256m
