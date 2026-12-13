@@ -68,11 +68,12 @@ package "Shared MCPs (ai-shared)" as shared_mcps #FFF3E0 {
 }
 
 ' === Host bridges — launchd LaunchAgents, NOT containers, NOT on ai-shared ===
-' Each is supergateway wrapping a stdio MCP as SSE on the host. They live here
+' Each wraps a stdio MCP on the host (fantastical: stateless mcp-proxy;
+' amazon-orders: supergateway SSE, not yet migrated). They live here
 ' because each needs something only the logged-in GUI session has, so they are
 ' inherently tied to this Mac. Managed with mcps/<name>/manage.sh, not docker.
 package "Host bridges (launchd — this Mac only)" as host_bridges #FFF9C4 {
-  [fantastical\n:7013 (supergateway)\nAppleScript/EventKit need GUI-session TCC] as fantastical #FFF59D
+  [fantastical\n127.0.0.1:7013 (mcp-proxy, stateless)\nhelper needs GUI-session TCC] as fantastical #FFF59D
   [amazon-orders\n:7014 (supergateway)\nbrowser sign-in needs a display;\nsession jar in ~/.config] as amazon_orders #FFF59D
 }
 
@@ -252,9 +253,11 @@ These run as standalone containers (each has its own `mcps/<name>/docker-compose
 
 ### Host bridges (launchd LaunchAgents, not containers)
 
-These are **not** containers and are not on `ai-shared`. Each is a `supergateway`
-LaunchAgent wrapping a stdio MCP as SSE on the host; the gateway containers reach
-back via `host.docker.internal`. They live on the host because each needs
+These are **not** containers and are not on `ai-shared`. Each is a LaunchAgent
+wrapping a stdio MCP on the host; the gateway containers reach back via
+`host.docker.internal`. fantastical follows the backend pattern in
+`mcps/mcpx/readme.md` (stateless `mcp-proxy` on `127.0.0.1`); amazon-orders still
+runs `supergateway` over SSE until it is migrated. They live on the host because each needs
 something only the logged-in macOS GUI session has — TCC/AppleScript, or an
 interactive browser sign-in — or because its credential at rest should not be
 mounted into a gateway container shared by every consumer. Managed with
@@ -265,11 +268,12 @@ Both are **this machine only**: their state lives in this user's home directory.
 
 | Bridge | Port | Status | Tools | Why host-side |
 | ------ | ---- | ------ | ----- | ------------- |
-| [fantastical](mcps/fantastical/readme.md) | :7013 | ✅ Running | 6 | AppleScript + EventKit need GUI-session TCC |
+| [fantastical](mcps/fantastical/readme.md) | 127.0.0.1:7013 | ✅ Running | 7 | the helper needs GUI-session TCC (calendar access) |
 | [amazon-orders](mcps/amazon-orders/readme.md) | :7014 | ✅ Running | 13 (11 via mcpx) | browser sign-in needs a display; session jar stays in `~/.config` |
 
-`/healthz` on these is **not** a liveness signal — supergateway returns `ok`
-unconditionally. Use `manage.sh test`, which probes the MCP handshake.
+`/healthz` and `/status` on these are **not** liveness signals: supergateway's
+`/healthz` returns `ok` unconditionally, and mcp-proxy's `/status` only proves the
+proxy is up. Use `manage.sh test`, which makes a real MCP request.
 
 ### Platform Services
 
@@ -506,7 +510,7 @@ Single sorted reference. `Stack` is the compose project the port belongs to; int
 | 7010 | HTTP | hass-mcp | shared MCP | Home Assistant MCP — available |
 | 7011 | SSE/MCP | browser-use | shared MCP | AI browser automation — available |
 | 7012 | SSE/MCP | monarch-money | shared MCP | Personal finance MCP (cookie-auth fork) |
-| 7013 | SSE/MCP | fantastical | host bridge | Calendar — LaunchAgent on the host, not a container |
+| 7013 | MCP (streamable HTTP, loopback) | fantastical | host bridge | Calendar — LaunchAgent on the host, not a container |
 | 7014 | SSE/MCP | amazon-orders | host bridge | Amazon order history — LaunchAgent on the host, not a container |
 | 7015 | SSE/MCP | paperless | shared MCP | Document archive MCP (read-only exposure) |
 | 7020 | HTTP | qdrant-mcp | qdrant-mcp | Semantic search MCP |
