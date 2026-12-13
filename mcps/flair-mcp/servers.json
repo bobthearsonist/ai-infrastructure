@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "flair": {
+      "command": "node",
+      "args": ["/opt/flair-mcp/dist/index.js"]
+    }
+  }
+}
