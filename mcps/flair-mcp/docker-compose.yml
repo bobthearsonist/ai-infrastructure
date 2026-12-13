@@ -35,7 +35,7 @@ services:
         - CMD
         - wget
         - -qO-
-        - --header=Content-Type: application/json
+        - "--header=Content-Type: application/json"
         - "--header=Accept: application/json, text/event-stream"
         - '--post-data={"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
         - http://127.0.0.1:7018/servers/flair/mcp
