@@ -1,7 +1,7 @@
 # fantastical
 
 Fantastical calendar MCP, exposed to the Dockerized gateways (agentgateway, mcpx)
-via a **host** SSE bridge on port **7013**.
+via a **host** bridge on `127.0.0.1:7013` (stateless streamable HTTP).
 
 ## Server: Flexibits' official helper
 
@@ -28,78 +28,89 @@ replaced because:
 - it could read and create but not modify or delete;
 - it ran unpinned from npm (`npx -y mcp-fantastical`).
 
-Tested under this exact LaunchAgent + supergateway 3.3.0 setup before the switch:
-`initialize`, `tools/list` and real `queryCalendars` / `queryCalendarItems` calls
-all answered. Known quirks:
+Known helper quirks:
 
-- On start the helper logs `MCP host identity unresolved: pid N has no valid code
-  signature`, because Homebrew node is unsigned. It is info-level; calls still work.
-- The first tool call on a freshly started helper was seen to stall once; later
-  calls answered in 1-2 s.
-- Run from a plain terminal shell or through a wrapper script, the helper can go
-  silent. Launched by launchd or Claude Desktop it works.
+- It accepts `initialize` once per process and answers a second one with `-32600
+  Server is already initialized`. A bridge must therefore initialize it once and
+  answer each client's `initialize` itself, which mcp-proxy does.
+- On start it logs `MCP host identity unresolved: pid N has no valid code
+  signature` because its parent is unsigned. It is info-level; calls still work.
+- Run from a plain terminal shell it can go silent. Launched by launchd or Claude
+  Desktop it works.
 
-## Why this one is different from every other MCP here
+## Why it runs on the host
 
 The helper talks to the running **Fantastical.app** and needs macOS **TCC**
-(calendar access) granted in your logged-in GUI session.
-
-That means it **cannot run in a container**. Docker on macOS is a Linux VM — no
-Apple Events, no GUI session, no `Fantastical.app`. Network
-reach-back (`host.docker.internal`) only shares the *network*, not Apple Events,
-so there is no "let the container see the host" trick that helps. The work must
-execute in macOS userland, in the Aqua session.
-
-So this is the only MCP in the repo that runs as a **native host process** under
-`launchd`, not as a container.
+(calendar access) granted in your logged-in GUI session, so it **cannot run in a
+container**: Docker on macOS is a Linux VM with no Apple Events, GUI session or
+`Fantastical.app`. It runs as a per-user LaunchAgent instead, like
+`mcps/amazon-orders`.
 
 ```
 agentgateway / mcpx  (Linux VM containers)
-        │   backend URL: http://host.docker.internal:7013/sse
+        │   http://host.docker.internal:7013/servers/fantastical/mcp
         ▼
-host.docker.internal ──► macOS host :7013
+macOS host 127.0.0.1:7013
         ▼
-   supergateway (launchd LaunchAgent)
+   mcp-proxy (launchd LaunchAgent, stateless streamable HTTP)
         └─ FantasticalMCP (helper inside Fantastical.app) ──► Fantastical.app
 ```
 
-## Bridge: supergateway (not mcp-proxy)
+## Bridge: mcp-proxy, stateless
 
-The rest of the repo standardizes on `sparfenyuk/mcp-proxy`, but the **host**
-toolchain has Node/npx and **no `uv`** (mcp-proxy is a Python tool). So this
-bridge uses [`supergateway`](https://github.com/supercorp-ai/supergateway):
+The bridge is [`sparfenyuk/mcp-proxy`](https://github.com/sparfenyuk/mcp-proxy),
+the proxy every containerized backend here already uses, run on the host through
+`uvx` and pinned to 0.15.2. It follows the backend pattern in
+[mcps/mcpx/readme.md](../mcpx/readme.md#backend-pattern):
 
-- pure Node — runs through the `npx` already on the host, nothing to install.
+- **It speaks MCP to the helper itself.** It starts the helper once, initializes
+  it once, and answers each gateway's `initialize` on its own, so a gateway
+  restart or reconnect never reaches the helper.
+- **`--stateless`**: no MCP session lives in the bridge, so a bridge restart does
+  not leave a gateway holding a dead session.
+- **If the helper exits, mcp-proxy exits** and launchd's KeepAlive restarts both
+  within seconds.
+- **Bound to `127.0.0.1`.** Docker Desktop still reaches it as
+  `host.docker.internal`, which is listed with `--allowed-host`.
 
-It does **not** exit when its stdio child dies, and `/healthz` always returns ok.
-Pinned to 3.3.0 with a pool of 8; the plist comments explain why. Use
-`manage.sh test`, which probes the MCP handshake, not `/healthz`.
-
-Command (baked into the plist):
+Command (in the plist):
 
 ```
-npx -y supergateway@3.3.0 \
-  --stdio /Applications/Fantastical.app/Contents/Helpers/FantasticalMCP.app/Contents/MacOS/FantasticalMCP \
-  --port 7013 --baseUrl http://host.docker.internal:7013 --healthEndpoint /healthz \
-  --minConcurrency 1 --maxConcurrency 8
+uvx mcp-proxy@0.15.2 --host 127.0.0.1 --port 7013 --stateless \
+  --allowed-host host.docker.internal --allowed-host host.docker.internal:7013 \
+  --named-server-config <repo>/mcps/fantastical/servers.json
 ```
 
-SSE is served at `/sse`; the message endpoint is advertised as a relative path,
-so the container→host hop resolves correctly without depending on `--baseUrl`.
+## Failure history
+
+Until 2026-12, the bridge was `supergateway` 3.3.0. It forwards each client's
+JSON-RPC to a pool of helper processes and returns a helper to the pool when a
+client disconnects, still initialized. The next client's `initialize` then failed
+with `Server is already initialized`, and every retry reached the same helper.
+Any gateway restart triggered it: mcpx could not reach Fantastical from
+2026-11-28 to 2026-12-12, while `/healthz` and the old `manage.sh test` (which
+only checked that the SSE stream opened) kept passing. Its pool also leaked a slot
+on every error-path disconnect and deadlocked once full (2026-09).
+
+The switch to mcp-proxy was tested on 2026-12-13 on a spare port under launchd:
+repeated new sessions, one session held across a bridge restart, a killed helper,
+and the official TypeScript SDK client from a container through
+`host.docker.internal`. All answered; `tools/call` worked with mcp-proxy's Python
+process as the helper's parent.
 
 ## Install (one time)
 
 ```bash
 ./manage.sh install     # symlink plist into ~/Library/LaunchAgents
 ./manage.sh start       # launchctl bootstrap
-./manage.sh test        # MCP handshake probe -> OK :7013
+./manage.sh test        # tools/list through the bridge -> OK :7013 (7 tools)
 ```
 
 If macOS shows a calendar access prompt on the first tool call, allow it (GUI, can't
 be scripted).
 
-Requires **Fantastical** installed (the helper ships with it) and **Node 18+**
-(Homebrew node runs supergateway).
+Requires **Fantastical** installed (the helper ships with it) and **uv**
+(`brew install uv`) for `uvx`. The first start downloads mcp-proxy into uv's cache.
 
 ## Manage (launchd ≈ docker compose)
 
@@ -108,21 +119,26 @@ Requires **Fantastical** installed (the helper ships with it) and **Node 18+**
 | start  | `./manage.sh start`   | `compose up -d` |
 | stop   | `./manage.sh stop`    | `compose down` |
 | restart| `./manage.sh restart` | `compose restart` |
-| status | `./manage.sh status`  | `docker ps` + healthcheck |
+| apply a plist change | `./manage.sh reload` | `compose up -d` |
+| status | `./manage.sh status`  | `docker ps` |
+| health | `./manage.sh test`    | healthcheck |
 | logs   | `./manage.sh logs`    | `docker logs` |
+
+`test` sends one `tools/list` and passes only if the helper answers. It needs no
+client library, so the same `curl` works for any stateless backend.
 
 Logs: `~/Library/Logs/fantastical-mcp.{out,err}.log`.
 
 ## Gateway wiring
 
-- **agentgateway** — `gateways/agentgateway/config.yaml`: SSE target
-  `fantastical` → `http://host.docker.internal:7013/sse`. No per-tool filtering
-  at this layer (enforce at the client permission layer).
-- **mcpx** — `mcps/mcpx/mcp.json` (SSE server) + `mcps/mcpx/app.yaml`
-  (`calendar` toolGroup, granted to consumers). Per mcpx's permissions gate, a
-  backend is hidden unless it is in an allowed toolGroup.
+- **agentgateway**: `gateways/agentgateway/config.yaml`, `mcp:` target
+  `fantastical` → `http://host.docker.internal:7013/servers/fantastical/mcp`. No
+  per-tool filtering at this layer (enforce at the client permission layer).
+- **mcpx**: `mcps/mcpx/mcp.json` (`type: streamable-http`, same URL) +
+  `mcps/mcpx/app.yaml` (`calendar` toolGroup).
 
-After editing either gateway's config, restart that gateway's container.
+A bridge restart needs no gateway restart. A gateway config change needs that
+gateway restarted.
 
 ## Calendar writes
 

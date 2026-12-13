@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Manage the Fantastical MCP host bridge (launchd LaunchAgent).
 # This is the host-process equivalent of `docker compose` for a containerized
-# MCP — see the Rosetta table in readme.md.
+# MCP — see the table in readme.md.
 set -euo pipefail
 
 LABEL="com.bobthearsonist.fantastical-mcp"
@@ -10,9 +10,10 @@ PLIST_SRC="$HERE/${LABEL}.plist"
 PLIST_DST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 DOMAIN="gui/$(id -u)"
 PORT=7013
+MCP_URL="http://127.0.0.1:$PORT/servers/fantastical/mcp"
 ERR_LOG="$HOME/Library/Logs/fantastical-mcp.err.log"
 
-usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|test}"; exit 1; }
+usage() { echo "usage: $0 {install|uninstall|start|stop|restart|reload|status|logs [N]|test}"; exit 1; }
 
 cmd="${1:-status}"
 case "$cmd" in
@@ -35,53 +36,52 @@ case "$cmd" in
     launchctl bootout "$DOMAIN/$LABEL"
     echo "booted out $LABEL"
     ;;
-  restart)           # ≈ compose restart
+  restart)           # ≈ compose restart (same plist)
     launchctl kickstart -k "$DOMAIN/$LABEL"
     echo "kickstarted $LABEL"
+    ;;
+  reload)            # ≈ compose up -d after a config change: re-reads the plist
+    launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+    # bootout returns before launchd has removed the service; bootstrapping
+    # too early fails with "Bootstrap failed: 5: Input/output error".
+    for _ in $(seq 1 20); do
+      launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+      sleep 0.5
+    done
+    launchctl bootstrap "$DOMAIN" "$PLIST_DST"
+    echo "reloaded $LABEL"
     ;;
   status)            # ≈ docker ps + healthcheck
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null \
       | grep -E "state =|pid =|program =|last exit" || echo "agent: NOT loaded"
-    printf 'health: '
-    curl -s --max-time 3 "http://localhost:$PORT/healthz" || printf '(no response)'
+    printf 'proxy: '
+    curl -s --max-time 3 "http://127.0.0.1:$PORT/status" || printf '(no response)'
     echo
     ;;
   logs)              # ≈ docker logs
     tail -n "${2:-50}" "$ERR_LOG"
     ;;
-  test)              # REAL liveness probe — see the warning below.
-    # Do NOT use /healthz as the pass condition. In both supergateway 3.4.3 and
-    # 3.3.0 the --healthEndpoint route is an unconditional `res.send('ok')` with
-    # no reference to the child process or the pool, so it returns ok even when
-    # the bridge is completely dead. It reported healthy for 12 days straight
-    # (2026-09-07 -> 09-19) while every SSE connection hung forever on an
-    # exhausted child pool. Probe the actual MCP handshake instead: a working
-    # bridge emits an `event: endpoint` line on /sse within a couple of seconds;
-    # an exhausted pool accepts the connection, logs it, and sends nothing.
-    #
-    # Wait for the port first (absorbs npx cold-start on a fresh boot).
-    for _ in $(seq 1 20); do
-      curl -s --max-time 2 "http://localhost:$PORT/healthz" >/dev/null 2>&1 && break
+  test)              # liveness: a real MCP request answered by the helper
+    # /status only proves the proxy is up. A stateless server answers tools/list
+    # without an initialize, so one POST exercises proxy + helper end to end.
+    for _ in $(seq 1 30); do   # absorbs uvx cold start after a boot or reload
+      curl -s --max-time 2 "http://127.0.0.1:$PORT/status" >/dev/null 2>&1 && break
       sleep 1
     done
-    # NOTE: capture first, match second. Do NOT pipe curl into grep here — this
-    # script runs `set -o pipefail`, and `curl --max-time` on an SSE stream always
-    # exits 28 (it is a stream; it never ends on its own), so a piped form reports
-    # FAIL even when the handshake succeeded. That exact bug gave a false FAIL on
-    # a perfectly healthy bridge while writing this check.
-    sse_out="$(curl -sN --max-time 8 "http://localhost:$PORT/sse" 2>/dev/null || true)"
-    case "$sse_out" in
-      *"event: endpoint"*)
-      echo "OK :$PORT (MCP handshake responded)"
-      ;;
-      *)
-      echo "FAIL :$PORT — no 'event: endpoint' on /sse."
-      echo "  Port is listening and /healthz likely still says ok; that means the"
-      echo "  child pool is exhausted (3.3.0 leaks a slot per error-path"
-      echo "  disconnect and deadlocks once full). Recover with: $0 restart"
+    out="$(curl -s --max-time 15 \
+      -H 'Content-Type: application/json' \
+      -H 'Accept: application/json, text/event-stream' \
+      -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
+      "$MCP_URL" || true)"
+    # `|| true`: with pipefail, grep finding no tools would otherwise end the
+    # script here under set -e, before the FAIL message.
+    n="$(printf '%s' "$out" | grep -o '"name":"[A-Za-z]*"' | wc -l | tr -d ' ' || true)"
+    if [ "${n:-0}" -gt 0 ]; then
+      echo "OK :$PORT (tools/list: $n tools)"
+    else
+      echo "FAIL :$PORT — tools/list returned no tools. Check: $0 logs"
       exit 1
-      ;;
-    esac
+    fi
     ;;
   *) usage ;;
 esac

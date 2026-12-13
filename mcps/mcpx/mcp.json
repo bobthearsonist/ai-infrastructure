@@ -79,8 +79,8 @@
       "icon": "#00B388"
     },
     "fantastical": {
-      "url": "http://host.docker.internal:7013/sse",
-      "type": "sse",
+      "url": "http://host.docker.internal:7013/servers/fantastical/mcp",
+      "type": "streamable-http",
       "icon": "#FF3B30"
     },
     "amazon-orders": {
