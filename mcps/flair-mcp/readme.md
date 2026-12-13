@@ -7,12 +7,14 @@ fork (schedule tools, stdio mode and write safeguards on top of
 | | |
 |---|---|
 | Container | `flair-mcp` on `ai-shared`, no published ports |
-| mcpx URL | `http://flair-mcp:7018/servers/flair/sse` (server name `flair`) |
+| mcpx URL | `http://flair-mcp:7018/servers/flair/mcp`, streamable HTTP, stateless (server name `flair`) |
 | Tool groups | `flair-read`, `flair-write` in `mcps/mcpx/app.yaml` |
 | Image | `flair-mcp:local`, built locally from the commit pinned in the `Dockerfile` |
 
 The server runs in stdio mode behind `mcp-proxy`, in its own container like `mcps/paperless`,
-so the shared stdio-proxy never sees the Flair credential.
+so the shared stdio-proxy never sees the Flair credential. It follows the backend pattern in
+`mcps/mcpx/readme.md`: served `--stateless` over streamable HTTP, so either side can restart
+without stranding the other.
 
 ## What agents can do
 
@@ -60,10 +62,10 @@ if the container restarts in a loop.
 
 ```bash
 docker compose up -d --build        # start or rebuild
-docker restart mcpx                 # after the first start, so mcpx connects (see mcps/mcpx/readme.md)
 ```
 
-Restarting this container orphans mcpx's SSE session to it; restart mcpx afterwards.
+mcpx needs a restart only after a change to its own config (`mcp.json`, `app.yaml`); recreating
+this container needs none, because the server is stateless.
 
 ### Updates (Renovate)
 
@@ -76,7 +78,7 @@ Restarting this container orphans mcpx's SSE session to it; restart mcpx afterwa
 | `ghcr.io/sparfenyuk/mcp-proxy:<tag>@sha256:` | Docker tag and digest | Minor, patch and digest updates directly; majors need dashboard approval |
 | `node:24-alpine@sha256:` (build stage) | Docker digest | Digest updates directly; Node majors need dashboard approval |
 
-After merging, rebuild with `docker compose up -d --build`, then restart mcpx (see above).
+After merging, rebuild with `docker compose up -d --build`.
 
 When the fork's changes are merged upstream (masltov-creations/flair-mcp#16), point both
 `FLAIR_MCP_REPO` and the comment's `packageName` at `https://github.com/masltov-creations/flair-mcp`
@@ -84,16 +86,12 @@ with `branch=main`, and pin that repository's merge commit.
 
 ## Check it
 
+A stateless server answers `tools/list` without an `initialize`; the container's healthcheck runs
+the same request:
+
 ```bash
-docker exec -i flair-mcp python - <<'EOF'
-import asyncio
-from mcp import ClientSession
-from mcp.client.sse import sse_client
-async def main():
-    async with sse_client("http://127.0.0.1:7018/servers/flair/sse") as (r, w):
-        async with ClientSession(r, w) as s:
-            await s.initialize()
-            print(len((await s.list_tools()).tools), "tools")
-asyncio.run(main())
-EOF
+docker exec flair-mcp wget -qO- --header='Content-Type: application/json' \
+  --header='Accept: application/json, text/event-stream' \
+  --post-data='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
+  http://127.0.0.1:7018/servers/flair/mcp
 ```

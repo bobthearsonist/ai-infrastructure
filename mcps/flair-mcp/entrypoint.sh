@@ -18,8 +18,11 @@ export FLAIR_CLIENT_ID FLAIR_CLIENT_SECRET
 # --pass-environment forwards the credential to the single child defined in servers.json.
 # --allowed-host: mcp-proxy rejects any Host header but localhost (421 Invalid Host header),
 # so the name mcpx uses to reach this container must be listed.
+# --stateless: no session state here, so recreating this container never strands mcpx on a
+# dead session (the backend pattern in mcps/mcpx/readme.md).
 exec mcp-proxy \
   --pass-environment \
+  --stateless \
   --host 0.0.0.0 \
   --port 7018 \
   --allowed-host flair-mcp \
