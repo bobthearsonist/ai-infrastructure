@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "fantastical": {
+      "command": "/Applications/Fantastical.app/Contents/Helpers/FantasticalMCP.app/Contents/MacOS/FantasticalMCP"
+    }
+  }
+}

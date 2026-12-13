@@ -43,7 +43,7 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | playwright-personal   | browser-personal   | SSE               | `host.docker.internal:7016/sse` (sidecar in `mcps/neko`)      |
 | playwright-chrome     | browser-chrome     | SSE               | `host.docker.internal:7017/sse` (host bridge, not a container) |
 | monarch-money         | personal-finance   | SSE               | `monarch-money-mcp:7012/servers/monarch-money/sse`            |
-| fantastical           | calendar           | SSE               | `host.docker.internal:7013/sse` (host bridge, not a container) |
+| fantastical           | calendar           | streamable-http (stateless) | `host.docker.internal:7013/servers/fantastical/mcp` (host bridge, not a container) |
 | amazon-orders         | personal-finance   | SSE               | `host.docker.internal:7014/sse` (host bridge, not a container) |
 | paperless             | paperless-read     | SSE               | `paperless-mcp:7015/servers/paperless/sse`                    |
 | flair                 | flair-read, flair-write | SSE          | `flair-mcp:7018/servers/flair/sse` (see `mcps/flair-mcp`)     |
@@ -52,8 +52,10 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 `fantastical` and `amazon-orders` are launchd LaunchAgents on the host, **this
 machine only** — see `mcps/fantastical/` and `mcps/amazon-orders/`. They are not
 containers and are not on `ai-shared`; mcpx reaches them via
-`host.docker.internal`. Restarting either one orphans mcpx's upstream SSE session
-to it, after which its tools fail with `-32602` until mcpx is bounced
+`host.docker.internal`. `fantastical` follows the [backend pattern](#backend-pattern),
+so restarting it or mcpx needs nothing else. `amazon-orders` still runs
+supergateway over SSE: restarting it orphans mcpx's upstream SSE session, after
+which its tools fail with `-32602` until mcpx is bounced
 (`docker restart mcpx` is fine — see below).
 
 > `docker restart mcpx` used to be unsafe and no longer is. While this service
@@ -138,6 +140,42 @@ until they are listed.
 1. Add entry to `mcp.json` → `mcpServers`.
 2. Add it to a `toolGroups` entry in `app.yaml`. If new group, add the group name to `permissions.default.allow` and any consumer's `allow` that needs it.
 3. `docker compose restart mcpx`. Verify with `docker logs mcpx --tail 50 | grep -E "UpstreamHandler initialized|<your-name>"`.
+
+## Backend pattern
+
+New backends, and existing ones as they are touched, follow one pattern so that
+any side can restart without a manual fix-up:
+
+1. **A stdio MCP runs behind `sparfenyuk/mcp-proxy`.** In a container where it
+   can (`mcps/paperless`), as a launchd LaunchAgent running `uvx mcp-proxy` when
+   it needs the Mac itself (`mcps/fantastical`). mcp-proxy speaks MCP to the
+   server: it starts and initializes it once and answers each gateway's
+   `initialize` itself, so servers that accept only one `initialize` per process
+   work. Do not use a bridge that forwards raw JSON-RPC to a pool of processes
+   (supergateway): it hands a reconnecting gateway an already-initialized server.
+2. **It is served `--stateless` over streamable HTTP**, and `mcp.json` uses
+   `"type": "streamable-http"` with `/servers/<name>/mcp` (agentgateway: `mcp:`).
+   With no session state in the bridge, a bridge restart does not strand mcpx on
+   a dead session, which SSE does: mcpx's pings keep passing on the dead session,
+   so it never reconnects.
+3. **Host bridges bind `127.0.0.1`** and list `host.docker.internal` (with and
+   without the port) in `--allowed-host`. Docker Desktop still reaches them.
+4. **Health is a real request.** A stateless server answers `tools/list` without
+   an `initialize`, so this checks proxy and server together for any backend:
+
+   ```bash
+   curl -s -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
+     http://<host>:<port>/servers/<name>/mcp
+   ```
+
+   A `/healthz` or `/status` page proves only that the proxy is up.
+
+Not yet migrated: `amazon-orders` (supergateway, SSE), and the SSE entries for
+`paperless`, `memory`, `flair` and the `mcpx-stdio-proxy` servers, which already
+run mcp-proxy and need only `--stateless` and the `mcp.json` change. Check that a
+server needs no server-to-client messages (sampling, progress) before making it
+stateless.
 
 ## Security
 

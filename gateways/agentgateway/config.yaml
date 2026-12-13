@@ -77,16 +77,16 @@ binds:
                     - name: monarch-money
                       sse:
                         host: http://monarch-money-mcp:7012/servers/monarch-money/sse
-                    # Fantastical calendar — HOST bridge, NOT a container. It
-                    # drives Fantastical.app via AppleScript/EventKit/TCC, which
-                    # only work in the macOS GUI session. A supergateway
-                    # LaunchAgent on the host exposes it on :7013; the container
-                    # reaches back via host.docker.internal. See mcps/fantastical/.
+                    # Fantastical calendar — HOST bridge, NOT a container. The
+                    # helper needs the macOS GUI session (TCC), so an mcp-proxy
+                    # LaunchAgent serves it on 127.0.0.1:7013 as stateless
+                    # streamable HTTP; the container reaches back via
+                    # host.docker.internal. See mcps/fantastical/.
                     # Writes (create/update) are gated at the client permission
                     # layer — agentgateway can't filter per-tool.
                     - name: fantastical
-                      sse:
-                        host: http://host.docker.internal:7013/sse
+                      mcp:
+                        host: http://host.docker.internal:7013/servers/fantastical/mcp
                     # Amazon order history — HOST bridge, NOT a container, and
                     # THIS MACHINE ONLY. It replays a browser session persisted to
                     # ~/.config/amazonorders/cookies.json in this user's home, and
