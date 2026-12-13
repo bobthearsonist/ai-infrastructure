@@ -11,8 +11,8 @@ ARG FLAIR_MCP_REPO=https://github.com/bobthearsonist/flair-mcp.git
 # Exact commit, not a branch. Renovate (renovate.json) watches the branch named below and
 # lists a new commit on its dependency dashboard; review the diff before approving the bump.
 # Keep FLAIR_MCP_REPO and packageName pointing at the same repository.
-# renovate: packageName=https://github.com/bobthearsonist/flair-mcp branch=feat/schedule-tools
-ARG FLAIR_MCP_COMMIT=a41005753bd9990dc31ca0cbad9c84956b3994ba
+# renovate: packageName=https://github.com/bobthearsonist/flair-mcp branch=main
+ARG FLAIR_MCP_COMMIT=3039b80967f38cf28f2d9e35bcf8b06815973338
 WORKDIR /src
 RUN git init -q . \
  && git remote add origin "$FLAIR_MCP_REPO" \
