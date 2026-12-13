@@ -1,0 +1,54 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": [
+    "Run by the self-hosted Renovate in Gitea's homelab/renovate-runner (GitHub step). It opens pull requests and never merges.",
+    "Scope starts at mcps/flair-mcp; widen includePaths one folder at a time, checking each folder's pins first."
+  ],
+  "extends": ["config:recommended", "docker:pinDigests"],
+  "dependencyDashboard": true,
+  "dependencyDashboardTitle": "Renovate dependency dashboard",
+  "enabledManagers": ["dockerfile", "custom.regex"],
+  "includePaths": ["mcps/flair-mcp/**"],
+  "labels": ["renovate"],
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 0,
+  "semanticCommits": "enabled",
+  "automerge": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Source pinned to a git commit: a `# renovate: packageName=<repo URL> branch=<branch>` comment directly above `ARG <NAME>_COMMIT=<40-char sha>`. Renovate compares the pin with the branch head.",
+      "managerFilePatterns": ["/(^|/)Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: packageName=(?<packageName>\\S+) branch=(?<currentValue>\\S+)\\s+ARG [A-Z0-9_]+_COMMIT=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "{{{replace 'https://github.com/' '' packageName}}}"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Docker images in one folder move together in one PR.",
+      "matchDatasources": ["docker"],
+      "matchFileNames": ["mcps/flair-mcp/**"],
+      "groupName": "flair-mcp images"
+    },
+    {
+      "description": "A major on any image waits for approval on the dashboard, in its own PR.",
+      "matchDatasources": ["docker"],
+      "matchUpdateTypes": ["major"],
+      "dependencyDashboardApproval": true,
+      "addLabels": ["manual-upgrade"]
+    },
+    {
+      "description": "A source commit pin runs new code with the backend's credential: every new commit waits for approval on the dashboard, in its own PR.",
+      "matchDatasources": ["git-refs"],
+      "dependencyDashboardApproval": true,
+      "addLabels": ["manual-upgrade"],
+      "prBodyNotes": [
+        "**New code runs with a credential.** Read the commit diff on the source branch before merging; the built image holds the service's OAuth secret.",
+        "**Merging does not deploy.** Rebuild with `docker compose up -d --build` in the backend's folder, then restart mcpx (see `mcps/mcpx/readme.md`) so it reconnects."
+      ]
+    }
+  ]
+}

@@ -9,7 +9,7 @@ fork (schedule tools, stdio mode and write safeguards on top of
 | Container | `flair-mcp` on `ai-shared`, no published ports |
 | mcpx URL | `http://flair-mcp:7018/servers/flair/sse` (server name `flair`) |
 | Tool groups | `flair-read`, `flair-write` in `mcps/mcpx/app.yaml` |
-| Image | `flair-mcp:<commit>`, built locally from the commit pinned in the `Dockerfile` |
+| Image | `flair-mcp:local`, built locally from the commit pinned in the `Dockerfile` |
 
 The server runs in stdio mode behind `mcp-proxy`, in its own container like `mcps/paperless`,
 so the shared stdio-proxy never sees the Flair credential.
@@ -63,9 +63,24 @@ docker compose up -d --build        # start or rebuild
 docker restart mcpx                 # after the first start, so mcpx connects (see mcps/mcpx/readme.md)
 ```
 
-To move to a newer fork commit, review the diff, change `FLAIR_MCP_COMMIT` in the `Dockerfile`
-and the `image:` tag in `docker-compose.yml`, then rebuild. Restarting this container orphans
-mcpx's SSE session to it; restart mcpx afterwards.
+Restarting this container orphans mcpx's SSE session to it; restart mcpx afterwards.
+
+### Updates (Renovate)
+
+`renovate.json` at the repo root covers this folder only. Renovate watches three pins in the
+`Dockerfile` and opens pull requests; nothing is built or deployed until you rebuild by hand.
+
+| Pin | How it is tracked | PR |
+|---|---|---|
+| `FLAIR_MCP_COMMIT` | `git-refs` on the branch named in the `# renovate:` comment above it | Only after you tick it on the dependency dashboard. Review the fork diff first: this code runs with the Flair credential |
+| `ghcr.io/sparfenyuk/mcp-proxy:<tag>@sha256:` | Docker tag and digest | Minor, patch and digest updates directly; majors need dashboard approval |
+| `node:24-alpine@sha256:` (build stage) | Docker digest | Digest updates directly; Node majors need dashboard approval |
+
+After merging, rebuild with `docker compose up -d --build`, then restart mcpx (see above).
+
+When the fork's changes are merged upstream (masltov-creations/flair-mcp#16), point both
+`FLAIR_MCP_REPO` and the comment's `packageName` at `https://github.com/masltov-creations/flair-mcp`
+with `branch=main`, and pin that repository's merge commit.
 
 ## Check it
 
