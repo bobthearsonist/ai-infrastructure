@@ -94,8 +94,8 @@
       "icon": "#17541F"
     },
     "flair": {
-      "url": "http://flair-mcp:7018/servers/flair/sse",
-      "type": "sse",
+      "url": "http://flair-mcp:7018/servers/flair/mcp",
+      "type": "streamable-http",
       "icon": "#FF6B35"
     }
   }

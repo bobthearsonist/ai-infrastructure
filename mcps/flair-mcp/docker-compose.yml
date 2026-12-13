@@ -29,7 +29,16 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7018/status"]
+      # A real tools/list, which checks mcp-proxy and the server together; /status only proves
+      # the proxy is up.
+      test:
+        - CMD
+        - wget
+        - -qO-
+        - --header=Content-Type: application/json
+        - "--header=Accept: application/json, text/event-stream"
+        - '--post-data={"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+        - http://127.0.0.1:7018/servers/flair/mcp
       interval: 30s
       timeout: 5s
       retries: 3
