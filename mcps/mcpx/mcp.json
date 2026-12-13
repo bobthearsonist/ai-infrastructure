@@ -92,6 +92,11 @@
       "url": "http://paperless-mcp:7015/servers/paperless/sse",
       "type": "sse",
       "icon": "#17541F"
+    },
+    "flair": {
+      "url": "http://flair-mcp:7018/servers/flair/sse",
+      "type": "sse",
+      "icon": "#FF6B35"
     }
   }
 }

@@ -46,6 +46,7 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | fantastical           | calendar           | SSE               | `host.docker.internal:7013/sse` (host bridge, not a container) |
 | amazon-orders         | personal-finance   | SSE               | `host.docker.internal:7014/sse` (host bridge, not a container) |
 | paperless             | paperless-read     | SSE               | `paperless-mcp:7015/servers/paperless/sse`                    |
+| flair                 | flair-read, flair-write | SSE          | `flair-mcp:7018/servers/flair/sse` (see `mcps/flair-mcp`)     |
 | browser-use           | —                  | (disabled)        | in `_disabledMcpServers`                                      |
 
 `fantastical` and `amazon-orders` are launchd LaunchAgents on the host, **this
@@ -85,9 +86,11 @@ to it, after which its tools fail with `-32602` until mcpx is bounced
 | personal-finance   | claude-code, claude-desktop, copilot-cli, opencode | monarch-money (27 read tools), amazon-orders (11 read tools) |
 | calendar           | claude-code, claude-desktop, copilot-cli, opencode | fantastical                   |
 | paperless-read     | claude-code, claude-desktop, copilot-cli, opencode | paperless (15 read tools) |
+| flair-read         | claude-code, claude-desktop, copilot-cli, opencode | flair (16 read tools) |
+| flair-write        | claude-code, claude-desktop, copilot-cli, opencode | flair (4 schedule write tools, verified vent write) |
 
-Note the middle column: `personal-finance`, `calendar` and `paperless-read`
-are **not** granted to every consumer — the work copilots (`vscode-copilot`,
+Note the middle column: `personal-finance`, `calendar`, `paperless-read` and
+the `flair-*` groups are **not** granted to every consumer — the work copilots (`vscode-copilot`,
 `vscode-insiders-copilot`) and the remaining clients are deliberately excluded
 from personal financial, calendar and document data. `browser-personal` and
 `browser-chrome` act as the signed-in user on every site, so they go to the same

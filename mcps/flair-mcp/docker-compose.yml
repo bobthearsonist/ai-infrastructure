@@ -1,0 +1,44 @@
+services:
+  flair-mcp:
+    build: .
+    image: flair-mcp:a410057
+    container_name: flair-mcp
+    restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 128
+    labels:
+      # Locally built image; there is nothing for watchtower to pull.
+      - "com.centurylinklabs.watchtower.enable=false"
+    environment:
+      MCP_TRANSPORT: stdio
+      # Write tools are on; mcpx's app.yaml exposes only the named schedule and vent tools.
+      WRITE_TOOLS_ENABLED: "true"
+      LOG_LEVEL: info
+    secrets:
+      - flair_client_id
+      - flair_client_secret
+    networks:
+      - ai-shared
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7018/status"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+secrets:
+  flair_client_id:
+    file: ./secrets/flair_client_id
+  flair_client_secret:
+    file: ./secrets/flair_client_secret
+
+networks:
+  ai-shared:
+    external: true
