@@ -34,6 +34,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - flair-read
+        - flair-write
         - browser-personal
         - browser-chrome
     claude-desktop:
@@ -55,6 +57,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - flair-read
+        - flair-write
         - browser-personal
         - browser-chrome
     vscode-copilot:
@@ -106,6 +110,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - flair-read
+        - flair-write
         - browser-personal
         - browser-chrome
     opencode:
@@ -127,6 +133,8 @@ permissions:
         - personal-finance
         - calendar
         - paperless-read
+        - flair-read
+        - flair-write
         - browser-personal
         - browser-chrome
     cline:
@@ -370,6 +378,37 @@ toolGroups:
         - list_custom_fields
         - get_custom_field
         - list_storage_paths
+  # Flair smart vents (mcps/flair-mcp). Explicit lists, never "*": the server's generic
+  # update_resource_attributes/create_resource tools stay hidden here even though the
+  # server limits them to device and schedule types; the named tools below cover vents
+  # and schedules.
+  - name: flair-read
+    services:
+      flair:
+        - health_check
+        - list_structures
+        - list_rooms
+        - list_vents
+        - list_named_devices
+        - list_room_temperatures
+        - list_device_room_temperatures
+        - list_vents_with_room_temperatures
+        - list_vents_by_room_temperature
+        - list_open_vents_in_cold_rooms
+        - list_schedules
+        - list_schedule_events
+        - list_resource_types
+        - list_resources
+        - get_resource
+        - get_related_resources
+  - name: flair-write
+    services:
+      flair:
+        - set_active_schedule
+        - update_schedule_event
+        - create_schedule_event
+        - delete_schedule_event
+        - set_vent_percent_open_and_verify
 # Requires x-lunar-api-key on MCP (/mcp, /sse) and REST control-plane routes.
 # The key comes from AUTH_KEY (secrets/mcpx-auth.env). Consumer tags below are
 # client-supplied labels, not identities: the key is the actual boundary.
