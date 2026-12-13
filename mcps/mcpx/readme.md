@@ -46,7 +46,7 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | fantastical           | calendar           | streamable-http (stateless) | `host.docker.internal:7013/servers/fantastical/mcp` (host bridge, not a container) |
 | amazon-orders         | personal-finance   | SSE               | `host.docker.internal:7014/sse` (host bridge, not a container) |
 | paperless             | paperless-read     | SSE               | `paperless-mcp:7015/servers/paperless/sse`                    |
-| flair                 | flair-read, flair-write | SSE          | `flair-mcp:7018/servers/flair/sse` (see `mcps/flair-mcp`)     |
+| flair                 | flair-read, flair-write | streamable-http (stateless) | `flair-mcp:7018/servers/flair/mcp` (see `mcps/flair-mcp`) |
 | browser-use           | —                  | (disabled)        | in `_disabledMcpServers`                                      |
 
 `fantastical` and `amazon-orders` are launchd LaunchAgents on the host, **this
@@ -172,7 +172,7 @@ any side can restart without a manual fix-up:
    A `/healthz` or `/status` page proves only that the proxy is up.
 
 Not yet migrated: `amazon-orders` (supergateway, SSE), and the SSE entries for
-`paperless`, `memory`, `flair` and the `mcpx-stdio-proxy` servers, which already
+`paperless`, `memory` and the `mcpx-stdio-proxy` servers, which already
 run mcp-proxy and need only `--stateless` and the `mcp.json` change. Check that a
 server needs no server-to-client messages (sampling, progress) before making it
 stateless.
