@@ -198,18 +198,4 @@ Symlink client config files into this directory for version control. Use `ln -s`
 
 ## User Instructions, Agents, and Skills
 
-Shared across Claude Code, OpenCode, and GitHub Copilot via symlinks from a centralized ai repository:
-
-| Source (canonical) | Target | Used by |
-|--------------------|--------|---------|
-| `~/ai/AGENTS.md` | `~/.claude/CLAUDE.md` | Claude Code |
-| `~/ai/agents/` | `~/.claude/agents/` | Claude Code |
-| `~/ai/skills/` | `~/.claude/skills/` | Claude Code, OpenCode |
-| `~/ai/skills/` | `~/.copilot/skills/` | GitHub Copilot |
-| `~/ai/agents/opencode/` | `~/.config/opencode/agent/` | OpenCode |
-
-This allows:
-
-- **Single source of truth** for instructions, agents, and skills across all sessions
-- **Version controlled** configuration via the ai repository
-- **Shared patterns** for memory, todo management, sequential thinking, and skill promotion
+Instructions, agents and skills are shared across clients from the [ai repository](https://github.com/bobthearsonist/ai). Its [client support guide](https://github.com/bobthearsonist/ai/blob/main/docs/client-support.md) covers which client loads what from it, and the settings that wire each client up.
