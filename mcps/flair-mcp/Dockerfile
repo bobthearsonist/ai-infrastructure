@@ -12,7 +12,7 @@ ARG FLAIR_MCP_REPO=https://github.com/bobthearsonist/flair-mcp.git
 # lists a new commit on its dependency dashboard; review the diff before approving the bump.
 # Keep FLAIR_MCP_REPO and packageName pointing at the same repository.
 # renovate: packageName=https://github.com/bobthearsonist/flair-mcp branch=main
-ARG FLAIR_MCP_COMMIT=3039b80967f38cf28f2d9e35bcf8b06815973338
+ARG FLAIR_MCP_COMMIT=df31fb488851879e93f2a9a65831e688e3532c34
 WORKDIR /src
 RUN git init -q . \
  && git remote add origin "$FLAIR_MCP_REPO" \
