@@ -9,19 +9,17 @@ The Graphify reminder hooks moved to the public `ai` repo as the
 
 ## MCP Config File Locations
 
-Where each client stores its MCP server configuration.
+Each client documents where it reads MCP servers and in what format, and those details change between releases, so read the client's own page. The mcpx entry for each client is under [Connection Patterns](#connection-patterns).
 
-| Client | Windows | macOS |
-|--------|---------|-------|
-| VS Code / Copilot | `%APPDATA%\Code\User\mcp.json` | `~/Library/Application Support/Code/User/mcp.json` |
-| VS Code Insiders | `%APPDATA%\Code - Insiders\User\mcp.json` | `~/Library/Application Support/Code - Insiders/User/mcp.json` |
-| Claude Desktop | `%APPDATA%\Claude\claude_desktop_config.json` | `~/Library/Application Support/Claude/claude_desktop_config.json` |
-| Claude Code | `~/.claude.json` (user scope, root `mcpServers`) or project `.mcp.json` | same |
-| OpenCode | `~/.config/opencode/opencode.json` or project `opencode.json` | same |
-| Cline (VS Code) | `%APPDATA%\Code\User\globalStorage\saoudrizwan.claude-dev\settings\cline_mcp_settings.json` | `~/Library/Application Support/Code/User/globalStorage/...` |
-| Cline (Standalone) | `~/.cline/data/settings/cline_mcp_settings.json` | same |
-| Kilo Code | `%APPDATA%\Code\User\globalStorage\kilocode.kilo-code\settings\mcp_settings.json` | `~/Library/Application Support/Code/User/globalStorage/...` |
-| Goose | `~/.config/goose/config.yaml` | same |
+| Client | MCP documentation |
+|--------|-------------------|
+| Claude Code | [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp) |
+| Claude Desktop | [Connect to local MCP servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
+| Copilot CLI, VS Code | [Adding MCP servers for Copilot CLI](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers), [VS Code MCP configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
+| OpenCode | [MCP servers](https://opencode.ai/docs/mcp-servers) |
+| Cline | [MCP](https://docs.cline.bot/mcp/mcp-overview) |
+| Kilo Code | [Using MCP in Kilo Code](https://kilo.ai/docs/automate/mcp/using-in-kilo-code) |
+| Goose | [Using Extensions](https://goose-docs.ai/docs/getting-started/using-extensions/) |
 
 ## Connection Patterns
 
