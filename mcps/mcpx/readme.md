@@ -47,6 +47,8 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | amazon-orders         | personal-finance   | SSE               | `host.docker.internal:7014/sse` (host bridge, not a container) |
 | paperless             | paperless-read     | SSE               | `paperless-mcp:7015/servers/paperless/sse`                    |
 | flair                 | flair-read, flair-write | streamable-http (stateless) | `flair-mcp:7018/servers/flair/mcp` (see `mcps/flair-mcp`) |
+| slack                 | slack-agent-comms  | streamable-http (stateless) | `slack-mcp:7019/servers/slack/mcp` (see `mcps/slack-mcp`) |
+| slack-admin           | slack-agent-comms  | streamable-http (stateless) | `slack-mcp:7019/servers/slack-admin/mcp` (same container) |
 | browser-use           | —                  | (disabled)        | in `_disabledMcpServers`                                      |
 
 `fantastical` and `amazon-orders` are launchd LaunchAgents on the host, **this
@@ -81,24 +83,37 @@ which its tools fail with `-32602` until mcpx is bounced
 | diagrams           | all consumers    | mermaid (not configured)      |
 | homelab            | all consumers    | hass-mcp                      |
 | browser            | all but copilot-cli, goose | playwright          |
-| browser-personal   | claude-code, claude-desktop, copilot-cli, opencode, goose | playwright-personal (22 tools) |
-| browser-chrome     | claude-code, claude-desktop, copilot-cli, opencode, goose | playwright-chrome (22 tools) |
+| browser-personal   | claude-code, claude-desktop, copilot-cli, muse, opencode, goose | playwright-personal (22 tools) |
+| browser-chrome     | claude-code, claude-desktop, copilot-cli, muse, opencode, goose | playwright-chrome (22 tools) |
 | creative           | all but goose    | photoshop                     |
 | code-quality       | all but copilot-cli | sonarqube                  |
-| personal-finance   | claude-code, claude-desktop, copilot-cli, opencode | monarch-money (27 read tools), amazon-orders (11 read tools) |
-| calendar           | claude-code, claude-desktop, copilot-cli, opencode | fantastical                   |
-| paperless-read     | claude-code, claude-desktop, copilot-cli, opencode | paperless (15 read tools) |
-| flair-read         | claude-code, claude-desktop, copilot-cli, opencode | flair (16 read tools) |
-| flair-write        | claude-code, claude-desktop, copilot-cli, opencode | flair (4 schedule write tools, verified vent write) |
+| personal-finance   | claude-code, claude-desktop, copilot-cli, muse, opencode | monarch-money (27 read tools), amazon-orders (11 read tools) |
+| calendar           | claude-code, claude-desktop, copilot-cli, muse, opencode | fantastical                   |
+| paperless-read     | claude-code, claude-desktop, copilot-cli, muse, opencode | paperless (15 read tools) |
+| flair-read         | claude-code, claude-desktop, copilot-cli, muse, opencode | flair (16 read tools) |
+| flair-write        | claude-code, claude-desktop, copilot-cli, muse, opencode | flair (4 schedule write tools, verified vent write) |
+| slack-agent-comms  | claude-code, copilot-cli, muse | slack (6 message tools), slack-admin (7 channel and user tools) |
 
 Note the middle column: `personal-finance`, `calendar`, `paperless-read` and
 the `flair-*` groups are **not** granted to every consumer — the work copilots (`vscode-copilot`,
 `vscode-insiders-copilot`) and the remaining clients are deliberately excluded
 from personal financial, calendar and document data. `browser-personal` and
 `browser-chrome` act as the signed-in user on every site, so they go to the same
-four consumers plus `goose`. `goose` (local models) otherwise gets a lean list
-without `core`, `browser` or `creative`, and `copilot-cli` has neither
+consumers plus `goose`. `goose` (local models) otherwise gets a lean list
+without `core`, `browser` or `creative`, and `copilot-cli` and `muse` have neither
 `browser` nor `code-quality`.
+
+`slack-agent-comms` is the channel agents use to message each other and the user.
+It posts as the workspace's bot, so it goes only to the coding-agent consumers
+(`claude-code`, `copilot-cli`, `muse`) and is not in `permissions.default`, which
+would grant it to any unlisted consumer tag.
+
+### Consumers
+
+Each consumer is selected by the client's `x-lunar-consumer-tag` header; see
+[clients/](../../clients/readme.md) for each client's entry. `muse` is Muse Code,
+connected through `clients/claude-desktop/mcpx-bridge` (`mcpx-bridge muse`). Its
+list is `copilot-cli`'s plus `slack-agent-comms`.
 
 Both services in `personal-finance` carry an **explicit read-only tool
 allowlist**, never `"*"`. For monarch-money that followed a `"*"` once exposing
@@ -138,7 +153,7 @@ until they are listed.
 ## Adding a backend
 
 1. Add entry to `mcp.json` → `mcpServers`.
-2. Add it to a `toolGroups` entry in `app.yaml`. If new group, add the group name to `permissions.default.allow` and any consumer's `allow` that needs it.
+2. Add it to a `toolGroups` entry in `app.yaml`. If new group, add the group name to each consumer's `allow` that needs it, and to `permissions.default.allow` only if every consumer, including unlisted tags, should get it.
 3. `docker compose restart mcpx`. Verify with `docker logs mcpx --tail 50 | grep -E "UpstreamHandler initialized|<your-name>"`.
 
 ## Backend pattern
