@@ -18,13 +18,15 @@ Image: `us-central1-docker.pkg.dev/prj-common-442813/mcpx/mcpx:latest` (0.4.x li
 
 Everything is bound to `127.0.0.1`. The API on 9000/9443 requires the key. Metrics and the static UI files don't. The dashboard is on 15173, not mcpx's default 5173, because 5173 is Vite's default dev port. The HTTPS UI on 5443 can't work: its Origin isn't allowed.
 
-## Connecting Claude Code
+## Connecting a client
 
-Claude Code connects natively over streamable HTTP (no `mcp-remote` bridge). The `x-lunar-consumer-tag` header selects the `claude-code` consumer in `app.yaml`. The `x-lunar-api-key` header is required (see Security below). Add the `~/.claude.json` entry from [clients/](../../clients/readme.md#claude-code-native-http); passing the real key to `claude mcp add -H` would leave it in the process list and shell history.
+A client connects to the MCP endpoint above over streamable HTTP and sends two headers:
+- `x-lunar-consumer-tag` names its consumer in `app.yaml`, which decides the tools it sees.
+- `x-lunar-api-key` carries the key (see Security below).
 
-A client that reports `Dynamic Client Registration rejected ... Cannot POST /register` is missing or sending the wrong key: it got a 401 and fell back to OAuth discovery. After changing a client's config, reconnect it: `/mcp` in Claude Code re-reads the entry, headers included, so no restart is needed (other clients: [Rotating the mcpx key](../../clients/readme.md#rotating-the-mcpx-key)).
+Each client's entry, every copy of the key and [troubleshooting](../../clients/readme.md#troubleshooting-a-client) are in [clients/](../../clients/readme.md).
 
-Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `::1` first, where `wslrelay` holds `:9000` and resets the connection. Other clients: see [clients/](../../clients/readme.md).
+Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `::1` first, where `wslrelay` holds `:9000` and resets the connection.
 
 ## Backends (mcp.json)
 
