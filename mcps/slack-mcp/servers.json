@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "slack": {
+      "command": "/opt/slack-mcp/slack-mcp-server",
+      "args": [
+        "--transport",
+        "stdio",
+        "--enabled-tools",
+        "conversations_history,conversations_replies,conversations_add_message,reactions_add,conversations_join,users_search"
+      ]
+    },
+    "slack-admin": {
+      "command": "/opt/slack-admin/venv/bin/python",
+      "args": ["/opt/slack-admin/server.py"]
+    }
+  }
+}

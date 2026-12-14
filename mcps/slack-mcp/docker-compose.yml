@@ -1,0 +1,61 @@
+services:
+  slack-mcp:
+    build: .
+    # Pins live in the Dockerfile (release checksum, base digest, requirements hashes).
+    image: slack-mcp:local
+    container_name: slack-mcp
+    restart: unless-stopped
+    mem_limit: 256m
+    pids_limit: 128
+    labels:
+      # Locally built image; there is nothing for watchtower to pull.
+      - "com.centurylinklabs.watchtower.enable=false"
+    environment:
+      # Posting and reactions on; mcpx's app.yaml lists the tools agents can call.
+      SLACK_MCP_ADD_MESSAGE_TOOL: "true"
+      SLACK_MCP_REACTION_TOOL: "true"
+      # Caches go to the tmpfs: the root filesystem is read-only.
+      SLACK_MCP_USERS_CACHE: /tmp/users_cache.json
+      SLACK_MCP_CHANNELS_CACHE: /tmp/channels_cache_v2.json
+      SLACK_MCP_CACHE_TTL: 5m
+      SLACK_MCP_MIN_REFRESH_INTERVAL: 10s
+      SLACK_MCP_LOG_FORMAT: json
+      SLACK_MCP_LOG_LEVEL: info
+      # Deliberately unset: SLACK_MCP_XOXP/XOXC/XOXD_TOKEN (user-level access; the bot token
+      # is the only credential), SLACK_MCP_ADD_MESSAGE_UNFURLING, SLACK_MCP_MARK_TOOL and
+      # SLACK_MCP_ATTACHMENT_TOOL.
+    secrets:
+      - slack_bot_token
+    networks:
+      - ai-shared
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      # A real tools/list on both servers, which checks mcp-proxy and each child; /status
+      # only proves the proxy is up.
+      test:
+        - CMD-SHELL
+        - >-
+          for s in slack slack-admin; do
+          wget -qO- --header='Content-Type: application/json'
+          --header='Accept: application/json, text/event-stream'
+          --post-data='{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+          "http://127.0.0.1:7019/servers/$$s/mcp" || exit 1;
+          done
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+secrets:
+  slack_bot_token:
+    file: ./secrets/slack_bot_token
+
+networks:
+  ai-shared:
+    external: true
