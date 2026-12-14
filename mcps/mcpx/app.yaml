@@ -38,6 +38,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - slack-agent-comms
     claude-desktop:
       _type: default-block
       consumerGroupKey: claude-desktop
@@ -114,6 +115,31 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - slack-agent-comms
+    # Muse Code, through clients/claude-desktop/mcpx-bridge with tag `muse`: the
+    # copilot-cli list plus the agents' Slack workspace.
+    muse:
+      _type: default-block
+      consumerGroupKey: muse
+      allow:
+        - core
+        - coding
+        - knowledge-notes-work
+        - knowledge-code-work
+        - knowledge-code-public
+        - devops
+        - diagrams
+        - homelab
+        - creative
+        - knowledge-notes-personal
+        - personal-finance
+        - calendar
+        - paperless-read
+        - flair-read
+        - flair-write
+        - browser-personal
+        - browser-chrome
+        - slack-agent-comms
     opencode:
       _type: default-block
       consumerGroupKey: opencode
@@ -409,6 +435,26 @@ toolGroups:
         - create_schedule_event
         - delete_schedule_event
         - set_vent_percent_open_and_verify
+  # Slack workspace the agents use to message each other and the user (mcps/slack-mcp).
+  # Posts as the workspace bot, so it is not in permissions.default: only consumers that
+  # list it get it. Explicit lists, never "*": tools added upstream stay hidden until listed.
+  - name: slack-agent-comms
+    services:
+      slack:
+        - conversations_history
+        - conversations_replies
+        - conversations_add_message
+        - reactions_add
+        - conversations_join
+        - users_search
+      slack-admin:
+        - channels_directory
+        - channels_create
+        - channels_invite
+        - channels_set_purpose
+        - channels_set_topic
+        - channels_archive
+        - users_list
 # Requires x-lunar-api-key on MCP (/mcp, /sse) and REST control-plane routes.
 # The key comes from AUTH_KEY (secrets/mcpx-auth.env). Consumer tags below are
 # client-supplied labels, not identities: the key is the actual boundary.

@@ -97,6 +97,16 @@
       "url": "http://flair-mcp:7018/servers/flair/mcp",
       "type": "streamable-http",
       "icon": "#FF6B35"
+    },
+    "slack": {
+      "url": "http://slack-mcp:7019/servers/slack/mcp",
+      "type": "streamable-http",
+      "icon": "#4A154B"
+    },
+    "slack-admin": {
+      "url": "http://slack-mcp:7019/servers/slack-admin/mcp",
+      "type": "streamable-http",
+      "icon": "#611F69"
     }
   }
 }
