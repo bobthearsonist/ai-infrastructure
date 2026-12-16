@@ -1,4 +1,4 @@
-qdrant-client==1.18.0
+qdrant-client==1.20.1
 # Pinned: unpinned ranges silently pulled a CUDA-13 onnxruntime onto a CUDA-12
 # base on rebuild and broke GPU import. Bump deliberately, together with the
 # base image (Dockerfile). onnxruntime-gpu 1.27 -> CUDA 13.
