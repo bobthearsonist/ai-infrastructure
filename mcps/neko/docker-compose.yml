@@ -61,6 +61,14 @@ services:
       - ./config/policies.json:/etc/chromium/policies/managed/policies.json:ro
       - ./config/wrapped-chromium:/usr/bin/wrapped-chromium:ro
       - ./secrets/viewer_password:/run/secrets/viewer_password:ro
+    # Downloads (DownloadDirectory in config/policies.json) land in RAM only:
+    # statements carry full account numbers, so nothing reaches the host disk,
+    # Time Machine or Spotlight, and a recreate wipes them. Capped so a page
+    # cannot fill memory; noexec so nothing downloaded runs here. Never mount
+    # this into the sidecar: browser_file_upload reads the sidecar's
+    # filesystem, so keeping it out means no agent can upload a statement.
+    tmpfs:
+      - /downloads:size=256m,uid=1000,gid=1000,mode=0700,noexec,nosuid,nodev
     ports:
       - '127.0.0.1:8091:3000'   # viewer  http://localhost:8091
       - '127.0.0.1:7016:7016'   # playwright-personal MCP (sidecar below)
