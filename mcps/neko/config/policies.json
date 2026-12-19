@@ -6,7 +6,7 @@
   "PasswordManagerEnabled": false,
   "DefaultNotificationsSetting": 2,
   "DefaultPopupsSetting": 1,
-  "DeveloperToolsAvailability": 1,
+  "DeveloperToolsAvailability": 0,
   "RemoteDebuggingAllowed": true,
   "IncognitoModeAvailability": 1,
   "BrowserAddPersonEnabled": false,
