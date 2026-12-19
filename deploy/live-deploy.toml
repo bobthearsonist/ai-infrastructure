@@ -1,0 +1,195 @@
+# Which repo paths each live stack on this Mac is deployed from, and how a
+# merged change to them is applied. Read by deploy/live-deploy; see
+# docs/live-deploy.md for the design and the meaning of each field.
+#
+# Paths are repo-relative prefixes (a trailing slash means a directory).
+# Globs use fnmatch, where `*` also matches `/`.
+
+version = 1
+remote = "origin"
+branch = "main"
+
+# Changed files matching these never need a deploy.
+ignore = [
+  "*.md", "*.example", "*.png", "*.svg", "*.puml",
+  "docs/*", "plans/*", "clients/*",
+  "*.gitignore", "*.gitattributes", "LICENSE", "renovate.json", "*.code-workspace",
+]
+
+# kind      compose: `docker compose up -d --build` with the config files of the
+#           running project, then restart the services in `restart`.
+#           command: run `commands` in `dir` (launchd host bridges, installers).
+# keys      resource-coordination Guard keys claimed exclusively for the apply.
+# policy    auto: the poller may apply it unattended.
+#           announce: a key is ambient (every session depends on it); apply only
+#           after a heads-up to other sessions (`--announced`).
+#           manual: never applied by the tool; it prints the steps.
+# restart   services restarted when a changed file matches `glob`, for files a
+#           service reads only at startup through a directory mount. Services
+#           with a single-file bind mount of a changed file are found from
+#           `docker inspect` and restarted without being listed here.
+# post      commands run after the stack is up, e.g. making mcpx re-dial an
+#           SSE backend (mcpx keeps a dead upstream session when one restarts).
+
+# --- Gateways --------------------------------------------------------------
+
+[stacks.mcpx]
+kind = "compose"
+project = "mcpx"
+paths = ["mcps/mcpx/", "mcps/stdio-proxy/"]
+keys = ["docker:mcpx"]
+policy = "announce"
+restart = [{ glob = "mcps/mcpx/app.yaml", services = ["mcpx"] }]
+
+[stacks.agentgateway]
+kind = "compose"
+project = "agentgateway"
+paths = ["gateways/agentgateway/", "mcps/stdio-proxy/"]
+keys = ["docker:agentgateway"]
+policy = "announce"
+
+# --- MCP backends behind mcpx (docker:mcp-backends is ambient) -------------
+
+[stacks.memory]
+kind = "compose"
+project = "memory"
+paths = ["mcps/memory/"]
+keys = ["docker:mcp-backends", "docker:mcpx"]
+policy = "announce"
+post = [["docker", "restart", "mcpx"]]  # SSE upstream
+
+[stacks.paperless]
+kind = "compose"
+project = "paperless"
+paths = ["mcps/paperless/"]
+keys = ["docker:mcp-backends", "docker:mcpx"]
+policy = "announce"
+post = [["docker", "restart", "mcpx"]]  # SSE upstream
+
+[stacks.context7]
+kind = "compose"
+project = "context7"
+paths = ["mcps/context7/"]
+keys = ["docker:mcp-backends"]
+policy = "announce"  # streamable-http: mcpx reconnects on its own
+
+[stacks.flair-mcp]
+kind = "compose"
+project = "flair-mcp"
+paths = ["mcps/flair-mcp/"]
+keys = ["docker:mcp-backends"]
+policy = "announce"  # streamable-http
+
+[stacks.slack-mcp]
+kind = "compose"
+project = "slack-mcp"
+paths = ["mcps/slack-mcp/"]
+keys = ["docker:mcp-backends"]
+policy = "announce"  # streamable-http
+
+[stacks.qdrant-mcp]
+kind = "compose"
+project = "qdrant-mcp"
+paths = ["mcps/qdrant-mcp/"]
+keys = ["docker:qdrant-mcp", "docker:mcpx"]
+policy = "announce"
+post = [["docker", "restart", "mcpx"]]  # SSE upstream
+
+# --- Browsers --------------------------------------------------------------
+
+[stacks.neko]
+kind = "compose"
+project = "neko"
+paths = ["mcps/neko/"]
+keys = ["browser:neko", "docker:mcpx"]
+policy = "announce"
+post = [["docker", "restart", "mcpx"]]  # SSE upstream
+
+[stacks.playwright]
+kind = "compose"
+project = "playwright"
+paths = ["mcps/playwright/"]
+keys = ["browser:playwright", "docker:mcpx"]
+policy = "announce"
+post = [["docker", "restart", "mcpx"]]  # SSE upstream
+
+[stacks.playwright-chrome]
+kind = "command"
+paths = ["mcps/playwright-chrome/"]
+keys = ["browser:playwright-chrome", "docker:mcpx"]
+policy = "manual"  # install copies the launcher to ~/.local/bin; see its README
+dir = "mcps/playwright-chrome"
+commands = []
+
+# --- Host bridges (launchd) ------------------------------------------------
+
+[stacks.fantastical]
+kind = "command"
+paths = ["mcps/fantastical/"]
+keys = ["launchd:fantastical-mcp"]
+policy = "auto"  # streamable-http and stateless: a reload is a one-second blip
+dir = "mcps/fantastical"
+commands = [["./manage.sh", "reload"]]
+
+[stacks.amazon-orders]
+kind = "command"
+paths = ["mcps/amazon-orders/"]
+keys = ["launchd:amazon-orders-mcp", "docker:mcpx"]
+policy = "announce"
+dir = "mcps/amazon-orders"
+commands = [["./manage.sh", "install"], ["./manage.sh", "restart"]]
+post = [["docker", "restart", "mcpx"]]  # SSE upstream; same as manage.sh bounce-gateway
+
+# --- Platform (nothing else depends on these) ------------------------------
+
+[stacks.observability]
+kind = "compose"
+project = "observability"
+paths = ["platform/observability/"]
+keys = ["docker:observability"]
+policy = "auto"
+
+[stacks.context-lens]
+kind = "compose"
+project = "context-lens"
+paths = ["platform/context-lens/"]
+keys = ["docker:context-lens"]
+policy = "auto"
+
+[stacks.reverse-proxy]
+kind = "compose"
+project = "reverse-proxy"
+paths = ["platform/reverse-proxy/"]
+keys = ["docker:reverse-proxy"]
+policy = "auto"
+
+[stacks.watchtower]
+kind = "compose"
+project = "watchtower"
+paths = ["platform/watchtower/"]
+keys = ["docker:watchtower"]
+policy = "auto"
+
+[stacks.adb-mcp]
+kind = "compose"
+project = "adb-mcp"
+paths = ["mcps/adb-mcp/"]
+keys = ["docker:adb-mcp"]
+policy = "auto"
+
+[stacks.browser-use]
+kind = "compose"
+project = "browser-use"
+paths = ["mcps/browser-use/"]
+keys = ["docker:browser-use"]
+policy = "auto"
+
+# --- Tooling installed from the checkout ----------------------------------
+
+[stacks.graphify-hooks]
+kind = "command"
+paths = ["scripts/graphify/"]
+keys = ["graphify:workspace-hooks"]
+policy = "manual"  # re-run scripts/graphify/install.sh; see its header
+dir = "scripts/graphify"
+commands = []

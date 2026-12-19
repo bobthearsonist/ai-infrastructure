@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Bring merged `main` into this Mac's live ai-infrastructure checkout and apply
+it to the running stacks. Design: docs/live-deploy.md.
+
+    live-deploy status [--fetch] [--json]   what is pending, per stack
+    live-deploy plan   [--fetch] [--json]   the same, with the commands an apply would run
+    live-deploy sync                        fast-forward the checkout to origin/main
+    live-deploy apply  [STACK...] [--execute] [--announced] [--auto-only]
+    live-deploy adopt  STACK... | --all     record the checkout's HEAD as deployed
+
+Nothing changes without `sync` or `apply --execute`. Both take exclusive
+resource-coordination claims through resource_room.py, so a poller and an agent
+never deploy at the same time and an apply never runs under another session's
+claim. Exit codes: 0 ok, 1 error, 3 blocked (claim held, dirty files,
+announcement needed, or a stack not running from this checkout).
+"""
+
+import argparse
+import datetime as dt
+import fnmatch
+import glob
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+if sys.version_info < (3, 11):
+    sys.exit("live-deploy needs Python 3.11+ (tomllib)")
+import tomllib
+
+HERE = Path(__file__).resolve().parent
+CHECKOUT = Path(os.environ.get("LIVE_DEPLOY_CHECKOUT", Path.home() / "Repositories/ai-infrastructure"))
+STATE_DIR = Path(os.environ.get("LIVE_DEPLOY_STATE", Path.home() / ".local/state/live-deploy"))
+ROOM_ROOT = Path.home() / ".resource-rooms"
+ROOM_KEY = "live-deploy:ai-infrastructure"
+CHECKOUT_KEY = "checkout:ai-infrastructure"
+EXIT_OK, EXIT_ERROR, EXIT_BLOCKED = 0, 1, 3
+
+
+class Fail(Exception):
+    code = EXIT_ERROR
+
+
+class Blocked(Fail):
+    code = EXIT_BLOCKED
+
+
+# --- helpers ---------------------------------------------------------------
+
+def run(argv, cwd=None, check=True):
+    r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise Fail(f"{' '.join(argv)} failed ({r.returncode}): {(r.stderr or r.stdout).strip()}")
+    return r
+
+
+def git(*args, check=True):
+    return run(["git", "-C", str(CHECKOUT), *args], check=check).stdout
+
+
+def is_ancestor(a, b):
+    return run(["git", "-C", str(CHECKOUT), "merge-base", "--is-ancestor", a, b], check=False).returncode == 0
+
+
+def changed(a, b):
+    """{path: status letter} for a..b; renames count as both paths."""
+    if a == b:
+        return {}
+    out = git("diff", "--name-status", "-z", "--no-renames", a, b)
+    parts = [p for p in out.split("\0") if p]
+    return {parts[i + 1]: parts[i][0] for i in range(0, len(parts) - 1, 2)}
+
+
+def dirty_files():
+    """Tracked files with uncommitted changes, plus untracked files."""
+    out = git("status", "--porcelain=v1", "-z", "--untracked-files=all")
+    entries, files, i = out.split("\0"), set(), 0
+    while i < len(entries):
+        e = entries[i]
+        i += 1
+        if not e:
+            continue
+        files.add(e[3:])
+        if e[0] in "RC":  # the next entry is the rename source
+            files.add(entries[i])
+            i += 1
+    return files
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+# --- manifest and state ----------------------------------------------------
+
+def load_manifest(path):
+    with open(path, "rb") as f:
+        m = tomllib.load(f)
+    if m.get("version") != 1:
+        raise Fail(f"{path}: unsupported manifest version {m.get('version')!r}")
+    for name, s in m["stacks"].items():
+        if s.get("kind") not in ("compose", "command"):
+            raise Fail(f"stack {name}: kind must be compose or command")
+        if s.get("policy") not in ("auto", "announce", "manual"):
+            raise Fail(f"stack {name}: policy must be auto, announce or manual")
+        if not s.get("paths") or not s.get("keys"):
+            raise Fail(f"stack {name}: paths and keys are required")
+    return m
+
+
+def state_path():
+    return STATE_DIR / "ai-infrastructure.json"
+
+
+def load_state():
+    try:
+        return json.loads(state_path().read_text())
+    except FileNotFoundError:
+        return {"stacks": {}}
+
+
+def save_state(state):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = state_path().with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=2) + "\n")
+    os.replace(tmp, state_path())
+
+
+def log_event(**event):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "live-deploy.log", "a") as f:
+        f.write(json.dumps({"at": now(), **event}) + "\n")
+
+
+# --- running containers ----------------------------------------------------
+
+def docker_projects():
+    """Compose projects of running containers: working dir, config files,
+    services, and the single files they bind-mount (by real path)."""
+    r = run(["docker", "ps", "-q"], check=False)
+    if r.returncode:
+        return None
+    ids = r.stdout.split()
+    if not ids:
+        return {}
+    projects = {}
+    for c in json.loads(run(["docker", "inspect", *ids]).stdout):
+        labels = c["Config"].get("Labels") or {}
+        name = labels.get("com.docker.compose.project")
+        if not name:
+            continue
+        p = projects.setdefault(name, {
+            "working_dir": labels.get("com.docker.compose.project.working_dir", ""),
+            "config_files": [f for f in labels.get("com.docker.compose.project.config_files", "").split(",") if f],
+            "services": set(),
+            "file_mounts": {},
+        })
+        svc = labels.get("com.docker.compose.service")
+        p["services"].add(svc)
+        for m in c.get("Mounts", []):
+            if m.get("Type") == "bind" and os.path.isfile(m["Source"]):
+                p["file_mounts"].setdefault(os.path.realpath(m["Source"]), set()).add(svc)
+    return projects
+
+
+# --- planning --------------------------------------------------------------
+
+def relevant(stack, files, ignore):
+    return sorted(f for f in files
+                  if any(f.startswith(p) for p in stack["paths"])
+                  and not any(fnmatch.fnmatch(f, g) for g in ignore))
+
+
+def plan_stack(name, stack, target, state, dirty, projects, ignore):
+    """What deploying `target` to one stack involves."""
+    head = git("rev-parse", "HEAD").strip()
+    rec = state["stacks"].get(name, {})
+    out = {"stack": name, "policy": stack["policy"], "keys": stack["keys"],
+           "blockers": [], "warnings": [], "steps": [], "files": []}
+    base = rec.get("deployed")
+    if not base:
+        base = head
+        out["warnings"].append("no baseline: assuming the checkout's HEAD is deployed (run `adopt` once)")
+    elif not is_ancestor(base, target):
+        out["blockers"].append(f"last deployed {base[:12]} is not in the history of {target[:12]} "
+                               "(history rewritten?): check the stack, then `adopt` it")
+        return out
+    out["base"] = base
+    out["files"] = relevant(stack, changed(base, target), ignore)
+    if rec.get("result") == "failed":
+        out["warnings"].append(f"last apply failed at {rec.get('at')}: {rec.get('message')}")
+    if not out["files"]:
+        return out
+
+    in_stack_dirty = relevant(stack, dirty, ignore)
+    if in_stack_dirty:
+        out["blockers"].append("uncommitted edits in the stack would be deployed with it: "
+                               + ", ".join(in_stack_dirty[:8]) + (" ..." if len(in_stack_dirty) > 8 else ""))
+    if stack["policy"] == "manual":
+        out["blockers"].append("policy manual: apply by hand (see the stack's README)")
+
+    if stack["kind"] == "compose":
+        if projects is None:
+            out["blockers"].append("docker is not reachable")
+            return out
+        proj = projects.get(stack["project"])
+        if not proj:
+            out["blockers"].append(f"compose project {stack['project']} is not running; start it by hand")
+            return out
+        wd = os.path.realpath(proj["working_dir"])
+        if not (wd + "/").startswith(os.path.realpath(CHECKOUT) + "/"):
+            out["blockers"].append(f"running from {wd}, not from the live checkout")
+            return out
+        compose = ["docker", "compose", "-p", stack["project"]]
+        for f in proj["config_files"]:
+            compose += ["-f", f]
+        out["steps"].append({"cwd": wd, "argv": compose + ["up", "-d", "--build"]})
+        restart = set()
+        for f in out["files"]:
+            restart |= proj["file_mounts"].get(os.path.realpath(CHECKOUT / f), set())
+            for r in stack.get("restart", []):
+                if fnmatch.fnmatch(f, r["glob"]):
+                    restart |= set(r["services"]) & proj["services"]
+        if restart:
+            out["steps"].append({"cwd": wd, "argv": compose + ["restart", *sorted(restart)]})
+        post_cwd = wd
+    else:
+        post_cwd = str(CHECKOUT / stack["dir"])
+        for argv in stack.get("commands", []):
+            out["steps"].append({"cwd": post_cwd, "argv": argv})
+    # Post steps run once per apply, after every stack's main steps, so three
+    # SSE backends changed together bounce mcpx once, not three times.
+    for argv in stack.get("post", []):
+        out["steps"].append({"cwd": post_cwd, "argv": argv, "post": True})
+    return out
+
+
+def build_plan(manifest, target, state, names=None):
+    dirty = dirty_files()
+    projects = docker_projects()
+    stacks = manifest["stacks"]
+    unknown = [n for n in names or [] if n not in stacks]
+    if unknown:
+        raise Fail(f"unknown stack(s): {', '.join(unknown)}")
+    plans = [plan_stack(n, stacks[n], target, state, dirty, projects, manifest.get("ignore", []))
+             for n in (names or stacks)]
+    # Incoming files no stack owns: each belongs in a stack or in `ignore`.
+    head = git("rev-parse", "HEAD").strip()
+    unmanaged = [f for f in relevant({"paths": [""]}, changed(head, target), manifest.get("ignore", []))
+                 if not any(f.startswith(pp) for s in stacks.values() for pp in s["paths"])]
+    return plans, unmanaged
+
+
+def checkout_summary(manifest, fetch):
+    remote, branch = manifest["remote"], manifest["branch"]
+    if fetch:
+        git("fetch", "--quiet", remote, branch)
+    ref = f"{remote}/{branch}"
+    head = git("rev-parse", "HEAD").strip()
+    target = git("rev-parse", ref).strip()
+    current = git("rev-parse", "--abbrev-ref", "HEAD").strip()
+    behind = int(git("rev-list", "--count", f"HEAD..{ref}").strip())
+    ahead = int(git("rev-list", "--count", f"{ref}..HEAD").strip())
+    return {"checkout": str(CHECKOUT), "branch": current, "head": head, "target_ref": ref,
+            "target": target, "behind": behind, "ahead": ahead, "dirty": sorted(dirty_files())}
+
+
+# --- coordination ----------------------------------------------------------
+
+def room_script():
+    if os.environ.get("LIVE_DEPLOY_ROOM_SCRIPT"):
+        return os.environ["LIVE_DEPLOY_ROOM_SCRIPT"]
+    found = glob.glob(str(Path.home() / ".claude/plugins/cache/*/resource-coordination/*/scripts/resource_room.py"))
+    if not found:
+        raise Blocked("resource_room.py not found; set LIVE_DEPLOY_ROOM_SCRIPT")
+    return max(found, key=os.path.getmtime)
+
+
+class Claims:
+    """One coordinator session holding exclusive Guard claims on `keys`."""
+
+    def __init__(self, keys, purpose):
+        self.keys, self.purpose = sorted(set(keys)), purpose
+        self.script, self.session, self.claim = room_script(), None, None
+
+    def _call(self, action, body):
+        r = run([sys.executable, self.script, "--root", str(ROOM_ROOT), "--action", action,
+                 "--request-json", json.dumps(body)], check=False)
+        try:
+            env = json.loads(r.stdout)
+        except json.JSONDecodeError:
+            raise Fail(f"coordinator {action}: {r.stderr.strip() or r.stdout.strip()}")
+        if not env.get("ok"):
+            err = Blocked if r.returncode in (3, 4, 6) else Fail
+            raise err(f"coordinator {action}: {env.get('code')}: {env.get('message')}")
+        return env["data"]
+
+    def __enter__(self):
+        joined = self._call("join", {"client": "live-deploy", "purpose": self.purpose,
+                                     "name": ROOM_KEY, "roomKey": ROOM_KEY})
+        self.session, room = joined["sessionId"], joined["roomId"]
+        try:
+            self.claim = self._call("claim", {
+                "sessionId": self.session, "roomId": room,
+                "resources": [{"kind": "key", "identity": k, "mode": "exclusive"} for k in self.keys],
+            })["id"]
+        except Fail:
+            self._call("leave", {"sessionId": self.session})
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        if self.claim:
+            self._call("release", {"sessionId": self.session, "claimId": self.claim})
+        self._call("leave", {"sessionId": self.session})
+
+
+# --- commands --------------------------------------------------------------
+
+def show(summary, plans, unmanaged, steps):
+    s = summary
+    print(f"{s['checkout']} on {s['branch']} at {s['head'][:12]}; "
+          f"{s['target_ref']} {s['target'][:12]} ({s['behind']} behind, {s['ahead']} ahead), "
+          f"{len(s['dirty'])} dirty")
+    pending = [p for p in plans if p["files"] or p["blockers"]]
+    if not pending:
+        print("nothing to deploy")
+    for p in pending:
+        state = "BLOCKED" if p["blockers"] else p["policy"]
+        print(f"\n{p['stack']} [{state}] keys={','.join(p['keys'])}")
+        for f in p["files"]:
+            print(f"  changed  {f}")
+        for b in p["blockers"]:
+            print(f"  blocked  {b}")
+        for w in p["warnings"]:
+            print(f"  warning  {w}")
+        if steps:
+            for st in p["steps"]:
+                print(f"  run      (cd {st['cwd']} && {' '.join(st['argv'])})")
+    if unmanaged:
+        print("\nchanged files no stack owns (add to a stack or to ignore):")
+        for f in unmanaged:
+            print(f"  {f}")
+
+
+def cmd_plan(args, manifest, steps):
+    summary = checkout_summary(manifest, args.fetch)
+    plans, unmanaged = build_plan(manifest, summary["target"], load_state())
+    if args.json:
+        print(json.dumps({"summary": summary, "stacks": plans, "unmanaged": unmanaged}, indent=2))
+    else:
+        show(summary, [{**p, "steps": p["steps"] if steps else []} for p in plans], unmanaged, steps)
+    return EXIT_OK
+
+
+def cmd_sync(args, manifest):
+    summary = checkout_summary(manifest, fetch=not args.no_fetch)
+    head, target = summary["head"], summary["target"]
+    if summary["branch"] != manifest["branch"]:
+        raise Blocked(f"checkout is on {summary['branch']}, not {manifest['branch']}")
+    if git("rev-parse", "-q", "--verify", "MERGE_HEAD", check=False).strip() or \
+            (CHECKOUT / ".git" / "rebase-merge").exists() or (CHECKOUT / ".git" / "rebase-apply").exists():
+        raise Blocked("a merge or rebase is in progress in the checkout")
+    if head == target:
+        print("checkout already at", target[:12])
+        return EXIT_OK
+    if not is_ancestor(head, target):
+        raise Blocked(f"HEAD {head[:12]} is not an ancestor of {summary['target_ref']}: "
+                      "local commits or a history rewrite; a human has to reconcile it")
+    incoming = changed(head, target)
+    overlap = sorted(set(incoming) & set(summary["dirty"]))
+    if overlap:
+        raise Blocked("uncommitted edits (another session's?) touch files main changed: " + ", ".join(overlap))
+    # Git overwrites ignored files without asking; refuse when main starts tracking one.
+    clobber = [f for f, st in incoming.items() if st == "A" and (CHECKOUT / f).exists()]
+    if clobber:
+        raise Blocked("main adds files that exist untracked or ignored here: " + ", ".join(clobber))
+    with Claims([CHECKOUT_KEY], f"live-deploy sync to {target[:12]}"):
+        git("merge", "--ff-only", "--quiet", target)
+    log_event(action="sync", head=head, target=target, files=len(incoming))
+    print(f"fast-forwarded {head[:12]} -> {target[:12]} ({len(incoming)} files); run `apply` next")
+    return EXIT_OK
+
+
+def cmd_apply(args, manifest):
+    head = git("rev-parse", "HEAD").strip()
+    state = load_state()
+    plans, _ = build_plan(manifest, head, state, args.stacks or None)
+    todo = [p for p in plans if p["files"]]
+    if args.auto_only:
+        todo = [p for p in todo if p["policy"] == "auto"]
+    if not todo:
+        print("nothing to deploy at", head[:12])
+        return EXIT_OK
+    for p in todo:
+        if p["policy"] == "announce" and not args.announced:
+            p["blockers"].append("ambient keys: send other sessions a heads-up, wait for ready, "
+                                 "then re-run with --announced")
+    ready = [p for p in todo if not p["blockers"]]
+    for p in todo:
+        if p["blockers"]:
+            print(f"{p['stack']}: blocked: " + "; ".join(p["blockers"]))
+    steps = [(p["stack"], st) for p in ready for st in p["steps"] if not st.get("post")]
+    posts = {}
+    for p in ready:
+        for st in p["steps"]:
+            if st.get("post"):
+                posts.setdefault(tuple(st["argv"]), (st, []))[1].append(p["stack"])
+    steps += [(",".join(names), st) for st, names in posts.values()]
+    if not args.execute:
+        for who, st in steps:
+            print(f"{who}: would run (cd {st['cwd']} && {' '.join(st['argv'])})")
+        print("dry run; add --execute to apply")
+        return EXIT_BLOCKED if len(ready) < len(todo) else EXIT_OK
+    if not ready:
+        return EXIT_BLOCKED
+
+    keys = {CHECKOUT_KEY} | {k for p in ready for k in p["keys"]}
+    with Claims(keys, f"live-deploy apply {','.join(p['stack'] for p in ready)} at {head[:12]}"):
+        failure = None
+        try:
+            for who, st in steps:
+                print(f"{who}: (cd {st['cwd']} && {' '.join(st['argv'])})", flush=True)
+                run(st["argv"], cwd=st["cwd"])
+        except Fail as e:
+            failure = e
+        # All or nothing per batch: a failed stack keeps its old `deployed`
+        # commit, so the next apply retries it (compose up is idempotent).
+        for p in ready:
+            rec = state["stacks"].setdefault(p["stack"], {})
+            rec.update(at=now(), commit=head)
+            if failure:
+                rec.update(result="failed", message=str(failure)[-500:])
+            else:
+                rec.update(deployed=head, result="ok", message="")
+        save_state(state)
+        log_event(action="apply", stacks=[p["stack"] for p in ready], commit=head,
+                  result="failed" if failure else "ok", message=str(failure or "")[-500:])
+        if failure:
+            raise failure
+        print(f"deployed {head[:12]} to: {', '.join(p['stack'] for p in ready)}")
+    return EXIT_BLOCKED if len(ready) < len(todo) else EXIT_OK
+
+
+def cmd_adopt(args, manifest):
+    names = list(manifest["stacks"]) if args.all else args.stacks
+    if not names:
+        raise Fail("name the stacks to adopt, or pass --all")
+    head = git("rev-parse", "HEAD").strip()
+    state = load_state()
+    for n in names:
+        if n not in manifest["stacks"]:
+            raise Fail(f"unknown stack {n}")
+        state["stacks"][n] = {"deployed": head, "at": now(), "result": "adopted"}
+    save_state(state)
+    log_event(action="adopt", stacks=names, commit=head)
+    print(f"recorded {head[:12]} as deployed for: {', '.join(names)}")
+    return EXIT_OK
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--manifest", default=str(HERE / "live-deploy.toml"))
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("status", "plan"):
+        p = sub.add_parser(name)
+        p.add_argument("--fetch", action="store_true", help="fetch the remote branch first")
+        p.add_argument("--json", action="store_true")
+    p = sub.add_parser("sync")
+    p.add_argument("--no-fetch", action="store_true")
+    p = sub.add_parser("apply")
+    p.add_argument("stacks", nargs="*")
+    p.add_argument("--execute", action="store_true", help="apply; without it, print what would run")
+    p.add_argument("--announced", action="store_true", help="other sessions were told and said ready")
+    p.add_argument("--auto-only", action="store_true", help="only stacks with policy auto (the poller)")
+    p = sub.add_parser("adopt")
+    p.add_argument("stacks", nargs="*")
+    p.add_argument("--all", action="store_true")
+    args = ap.parse_args()
+    manifest = load_manifest(args.manifest)
+    try:
+        if args.cmd in ("status", "plan"):
+            return cmd_plan(args, manifest, steps=args.cmd == "plan")
+        return {"sync": cmd_sync, "apply": cmd_apply, "adopt": cmd_adopt}[args.cmd](args, manifest)
+    except Fail as e:
+        print(f"live-deploy: {e}", file=sys.stderr)
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
