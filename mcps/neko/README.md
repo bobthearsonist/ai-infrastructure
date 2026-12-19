@@ -106,6 +106,11 @@ than the devices that should drive this browser.
   `/home/node/.playwright-mcp/page-*.yml` in `mcp_playwright_personal` and
   return only a link; those files stay there in plain text until the container
   is recreated.
+- `DeveloperToolsAvailability: 0` in `config/policies.json` stops DevTools and
+  CDP from attaching to policy-installed extensions, so no CDP client (the
+  sidecar, or anything that reaches 9222 or 7016) can run code in Keeper's
+  service worker or pages and read an unlocked vault. Web pages stay fully
+  drivable. Value `1` would allow it, and nothing here needs it.
 - Keeper stays usable in this browser by design. Agent behaviour around it,
   sign-in hand-off and page-content prompt injection is governed by prompt
   guardrails: machine-local agent instructions kept outside this repo, and a
