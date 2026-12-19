@@ -69,11 +69,12 @@ binds:
                       sse:
                         host: http://agentgateway-stdio-proxy:7030/servers/hass-mcp/sse
                     # Monarch Money (personal finance) — standalone container on
-                    # ai-shared, NOT via stdio-proxy. Exposes all 8 colvint tools
-                    # incl. create_transaction/update_transaction; read-only is
-                    # enforced at the Claude Code permission layer (permissions.yaml)
-                    # since agentgateway can't filter per-tool. mcpx DOES filter
-                    # writes out at its toolGroup (see mcps/mcpx/app.yaml).
+                    # ai-shared, NOT via stdio-proxy; its compose stack is kept
+                    # outside this repo. The server registers read-only tools by
+                    # default, because agentgateway can't filter per-tool; a
+                    # deliberate write session switches the server config, not
+                    # this gateway. mcpx additionally filters to an explicit read
+                    # allowlist at its toolGroup (see mcps/mcpx/app.yaml).
                     - name: monarch-money
                       sse:
                         host: http://monarch-money-mcp:7012/servers/monarch-money/sse
