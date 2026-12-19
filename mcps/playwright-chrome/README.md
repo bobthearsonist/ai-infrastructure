@@ -15,7 +15,7 @@ one; use this when the session you need exists only in your everyday Chrome.
 | `bin/playwright-chrome-mcp-http` | Launcher, installed to `~/.local/bin`. HTTP on `127.0.0.1:7017`, `--shared-browser-context` |
 | `bin/playwright-chrome-mcp` | stdio launcher for Claude Desktop (`claude_desktop_config.json` entry `playwright-chrome` with `"command": "/Users/<you>/.local/bin/playwright-chrome-mcp"`). Desktop starts one per chat, each with its own extension connection and tab group |
 | `bin/playwright-chrome-open` | Opens the extension's connect page through LaunchServices (macOS blocks these processes from reading Chrome's profile folder) |
-| `com.bobthearsonist.playwright-chrome-mcp.plist` | LaunchAgent that keeps the launcher running |
+| `com.bobthearsonist.playwright-chrome-mcp.plist.template` | LaunchAgent that keeps the launcher running. launchd expands no variables, so install fills in `__HOME__` |
 
 The extension token lives in `~/.config/playwright-mcp/token.env`
 (`PLAYWRIGHT_MCP_EXTENSION_TOKEN`), outside the repo.
@@ -24,7 +24,8 @@ The extension token lives in `~/.config/playwright-mcp/token.env`
 
 ```bash
 cp bin/playwright-chrome-mcp-http bin/playwright-chrome-mcp bin/playwright-chrome-open ~/.local/bin/
-cp com.bobthearsonist.playwright-chrome-mcp.plist ~/Library/LaunchAgents/
+sed "s|__HOME__|$HOME|g" com.bobthearsonist.playwright-chrome-mcp.plist.template \
+  > ~/Library/LaunchAgents/com.bobthearsonist.playwright-chrome-mcp.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.bobthearsonist.playwright-chrome-mcp.plist
 lsof -nP -iTCP:7017 -sTCP:LISTEN   # expect node listening on 127.0.0.1
 ```

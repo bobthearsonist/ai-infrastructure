@@ -10,7 +10,9 @@ services:
       # Locally built image; there is nothing for watchtower to pull.
       - "com.centurylinklabs.watchtower.enable=false"
     environment:
-      PAPERLESS_URL: https://paperless.purplepensieve.synology.me
+      # Base URL of the Paperless-ngx instance, e.g. https://paperless.example.com.
+      # Set it in .env beside this file (gitignored).
+      PAPERLESS_URL: ${PAPERLESS_URL:?set PAPERLESS_URL in mcps/paperless/.env}
     secrets:
       - paperless_api_key
     networks:

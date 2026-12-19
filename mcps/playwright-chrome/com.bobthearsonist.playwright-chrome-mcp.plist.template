@@ -26,7 +26,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>/Users/dislexicmofo/.local/bin/playwright-chrome-mcp-http</string>
+        <string>__HOME__/.local/bin/playwright-chrome-mcp-http</string>
     </array>
 
     <!-- launchd starts with a near-empty environment; the launcher sources nvm
@@ -36,7 +36,7 @@
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>HOME</key>
-        <string>/Users/dislexicmofo</string>
+        <string>__HOME__</string>
     </dict>
 
     <key>RunAtLoad</key>
@@ -51,8 +51,8 @@
     <string>Interactive</string>
 
     <key>StandardOutPath</key>
-    <string>/Users/dislexicmofo/Library/Logs/playwright-chrome-mcp.out.log</string>
+    <string>__HOME__/Library/Logs/playwright-chrome-mcp.out.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/dislexicmofo/Library/Logs/playwright-chrome-mcp.err.log</string>
+    <string>__HOME__/Library/Logs/playwright-chrome-mcp.err.log</string>
 </dict>
 </plist>

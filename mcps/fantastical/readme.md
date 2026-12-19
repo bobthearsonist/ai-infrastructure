@@ -101,7 +101,7 @@ process as the helper's parent.
 ## Install (one time)
 
 ```bash
-./manage.sh install     # symlink plist into ~/Library/LaunchAgents
+./manage.sh install     # render the plist template into ~/Library/LaunchAgents
 ./manage.sh start       # launchctl bootstrap
 ./manage.sh test        # tools/list through the bridge -> OK :7013 (7 tools)
 ```
