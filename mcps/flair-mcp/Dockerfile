@@ -5,7 +5,7 @@
 # The server runs in its stdio mode; mcp-proxy serves it to mcpx as SSE.
 
 # --- build: compile the pinned commit -----------------------------------------------------
-FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS build
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS build
 RUN apk add --no-cache git
 ARG FLAIR_MCP_REPO=https://github.com/bobthearsonist/flair-mcp.git
 # Exact commit, not a branch. Renovate (renovate.json) watches the branch named below and
@@ -25,7 +25,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
 
 # --- runtime ------------------------------------------------------------------------------
 # Same base image as mcps/paperless (v0.15.0). Renovate keeps the tag and digest current.
-FROM ghcr.io/sparfenyuk/mcp-proxy:v0.15.0@sha256:ecbe838e41b3bbfaccc009b234d34bc285b8bf4479d143454e5a35cf41f646b2
+FROM ghcr.io/sparfenyuk/mcp-proxy:v0.15.2@sha256:814ab372fdb57c0055b59227f26dfbde9c086b619c937ddf4f3b9337c86b4a89
 RUN apk add --no-cache nodejs
 
 WORKDIR /opt/flair-mcp
