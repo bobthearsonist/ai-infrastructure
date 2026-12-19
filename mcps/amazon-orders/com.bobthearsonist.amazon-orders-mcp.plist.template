@@ -91,7 +91,7 @@
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>HOME</key>
-        <string>/Users/dislexicmofo</string>
+        <string>__HOME__</string>
     </dict>
 
     <!-- restart policy: equivalent of compose `restart: unless-stopped`.
@@ -116,8 +116,8 @@
     <string>Interactive</string>
 
     <key>StandardOutPath</key>
-    <string>/Users/dislexicmofo/Library/Logs/amazon-orders-mcp.out.log</string>
+    <string>__HOME__/Library/Logs/amazon-orders-mcp.out.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/dislexicmofo/Library/Logs/amazon-orders-mcp.err.log</string>
+    <string>__HOME__/Library/Logs/amazon-orders-mcp.err.log</string>
 </dict>
 </plist>

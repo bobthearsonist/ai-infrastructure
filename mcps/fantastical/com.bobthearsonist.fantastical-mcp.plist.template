@@ -42,7 +42,7 @@
         <string>--allowed-host</string>
         <string>host.docker.internal:7013</string>
         <string>--named-server-config</string>
-        <string>/Users/dislexicmofo/Repositories/ai-infrastructure/mcps/fantastical/servers.json</string>
+        <string>__HERE__/servers.json</string>
     </array>
 
     <!-- launchd starts with a near-empty PATH. -->
@@ -51,7 +51,7 @@
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
         <key>HOME</key>
-        <string>/Users/dislexicmofo</string>
+        <string>__HOME__</string>
     </dict>
 
     <key>RunAtLoad</key>
@@ -63,8 +63,8 @@
     <integer>10</integer>
 
     <key>StandardOutPath</key>
-    <string>/Users/dislexicmofo/Library/Logs/fantastical-mcp.out.log</string>
+    <string>__HOME__/Library/Logs/fantastical-mcp.out.log</string>
     <key>StandardErrorPath</key>
-    <string>/Users/dislexicmofo/Library/Logs/fantastical-mcp.err.log</string>
+    <string>__HOME__/Library/Logs/fantastical-mcp.err.log</string>
 </dict>
 </plist>

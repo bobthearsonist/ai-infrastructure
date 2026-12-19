@@ -6,7 +6,7 @@ set -euo pipefail
 
 LABEL="com.bobthearsonist.amazon-orders-mcp"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLIST_SRC="$HERE/${LABEL}.plist"
+PLIST_TEMPLATE="$HERE/${LABEL}.plist.template"
 PLIST_DST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 DOMAIN="gui/$(id -u)"
 PORT=7014
@@ -16,18 +16,28 @@ PROBE="$HERE/bin/probe-session.py"
 
 usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|test|login|jar|probe|bounce-gateway|reauth}"; exit 1; }
 
+# launchd expands no variables, so the installed plist is rendered from the
+# template with this user's home. The destination is removed first: older
+# installs left a symlink there, and writing through it would overwrite the
+# template.
+render() {
+  mkdir -p "$HOME/Library/LaunchAgents"
+  rm -f "$PLIST_DST"
+  sed -e "s|__HOME__|$HOME|g" "$PLIST_TEMPLATE" > "$PLIST_DST"
+  plutil -lint -s "$PLIST_DST"
+}
+
 cmd="${1:-status}"
 case "$cmd" in
-  install)   # symlink plist into LaunchAgents (repo stays source of truth)
-    mkdir -p "$HOME/Library/LaunchAgents"
-    ln -sf "$PLIST_SRC" "$PLIST_DST"
-    echo "linked $PLIST_DST -> $PLIST_SRC"
+  install)   # render the plist into LaunchAgents; re-run after a template change, then stop + start
+    render
+    echo "rendered $PLIST_DST from $PLIST_TEMPLATE"
     echo "next: $0 start"
     ;;
-  uninstall) # stop + remove symlink
+  uninstall) # stop + remove the installed plist
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     rm -f "$PLIST_DST"
-    echo "unloaded + removed symlink"
+    echo "unloaded + removed $PLIST_DST"
     ;;
   start|load)        # ≈ compose up -d
     launchctl bootstrap "$DOMAIN" "$PLIST_DST"

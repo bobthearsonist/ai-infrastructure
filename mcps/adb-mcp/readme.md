@@ -35,7 +35,7 @@ build:
   context: .
   dockerfile: Dockerfile.mcp
   additional_contexts:
-    - adb-mcp-source=/Users/dislexicmofo/Repositories/adb-mcp
+    - adb-mcp-source=/path/to/adb-mcp
 ```
 
 ```dockerfile

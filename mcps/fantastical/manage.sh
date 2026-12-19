@@ -6,7 +6,7 @@ set -euo pipefail
 
 LABEL="com.bobthearsonist.fantastical-mcp"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PLIST_SRC="$HERE/${LABEL}.plist"
+PLIST_TEMPLATE="$HERE/${LABEL}.plist.template"
 PLIST_DST="$HOME/Library/LaunchAgents/${LABEL}.plist"
 DOMAIN="gui/$(id -u)"
 PORT=7013
@@ -15,18 +15,28 @@ ERR_LOG="$HOME/Library/Logs/fantastical-mcp.err.log"
 
 usage() { echo "usage: $0 {install|uninstall|start|stop|restart|reload|status|logs [N]|test}"; exit 1; }
 
+# launchd expands no variables, so the installed plist is rendered from the
+# template with this user's home and this checkout's path. The destination is
+# removed first: older installs left a symlink there, and writing through it
+# would overwrite the template.
+render() {
+  mkdir -p "$HOME/Library/LaunchAgents"
+  rm -f "$PLIST_DST"
+  sed -e "s|__HOME__|$HOME|g" -e "s|__HERE__|$HERE|g" "$PLIST_TEMPLATE" > "$PLIST_DST"
+  plutil -lint -s "$PLIST_DST"
+}
+
 cmd="${1:-status}"
 case "$cmd" in
-  install)   # symlink plist into LaunchAgents (repo stays source of truth)
-    mkdir -p "$HOME/Library/LaunchAgents"
-    ln -sf "$PLIST_SRC" "$PLIST_DST"
-    echo "linked $PLIST_DST -> $PLIST_SRC"
+  install)   # render the plist into LaunchAgents; run from the checkout the agent should use
+    render
+    echo "rendered $PLIST_DST from $PLIST_TEMPLATE"
     echo "next: $0 start"
     ;;
-  uninstall) # stop + remove symlink
+  uninstall) # stop + remove the installed plist
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     rm -f "$PLIST_DST"
-    echo "unloaded + removed symlink"
+    echo "unloaded + removed $PLIST_DST"
     ;;
   start|load)        # ≈ compose up -d
     launchctl bootstrap "$DOMAIN" "$PLIST_DST"
@@ -40,7 +50,8 @@ case "$cmd" in
     launchctl kickstart -k "$DOMAIN/$LABEL"
     echo "kickstarted $LABEL"
     ;;
-  reload)            # ≈ compose up -d after a config change: re-reads the plist
+  reload)            # ≈ compose up -d after a config change: re-renders and re-reads the plist
+    render           # before bootout, so a bad template leaves the agent running
     launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
     # bootout returns before launchd has removed the service; bootstrapping
     # too early fails with "Bootstrap failed: 5: Input/output error".
