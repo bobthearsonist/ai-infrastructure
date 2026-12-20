@@ -11,9 +11,12 @@
   "IncognitoModeAvailability": 1,
   "BrowserAddPersonEnabled": false,
   "BrowserGuestModeEnabled": false,
-  "DownloadRestrictions": 3,
+  "DownloadRestrictions": 0,
   "AllowFileSelectionDialogs": false,
   "PromptForDownloadLocation": false,
+  "DownloadDirectory": "/downloads",
+  "AlwaysOpenPdfExternally": true,
+  "DefaultAutomaticDownloadsSetting": 1,
   "CommandLineFlagSecurityWarningsEnabled": false,
   "URLBlocklist": ["file://*", "chrome://policy"],
   "ExtensionInstallForcelist": [

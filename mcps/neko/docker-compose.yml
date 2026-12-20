@@ -16,7 +16,8 @@ name: neko
 #  - Everything published on 127.0.0.1 only. CDP (9222) is never published: the
 #    playwright sidecar shares the browser's network namespace and reaches it on
 #    loopback.
-#  - Anything that can reach 127.0.0.1:7016 can act as you on every signed-in site.
+#  - Anything that can reach 127.0.0.1:7016 can act as you on every signed-in site,
+#    and anything that can reach 127.0.0.1:7021 can read what it downloaded.
 
 services:
   chromium-personal:
@@ -61,6 +62,11 @@ services:
       - ./config/policies.json:/etc/chromium/policies/managed/policies.json:ro
       - ./config/wrapped-chromium:/usr/bin/wrapped-chromium:ro
       - ./secrets/viewer_password:/run/secrets/viewer_password:ro
+      # DownloadDirectory in config/policies.json; read through the downloads
+      # MCP server below. Never mount it into the playwright sidecar.
+      - downloads:/downloads
+    # Created first, so its image seeds the downloads volume owned by uid 1000.
+    depends_on: [mcp-downloads-personal]
     ports:
       - '127.0.0.1:8091:3000'   # viewer  http://localhost:8091
       - '127.0.0.1:7016:7016'   # playwright-personal MCP (sidecar below)
@@ -118,3 +124,34 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  # Lists, reads and deletes the files the browser downloads, as MCP tools, so
+  # every mcpx client gets them, not only ones with a shell on the host. Its own
+  # network: pages in the browser cannot reach it by name.
+  mcp-downloads-personal:
+    build: ./downloads-mcp
+    container_name: mcp_downloads_personal
+    restart: unless-stopped
+    networks: [downloads]
+    environment:
+      ALLOWED_HOSTS: 'host.docker.internal:7021,localhost:7021,127.0.0.1:7021'
+    volumes:
+      - downloads:/downloads
+    ports:
+      - '127.0.0.1:7021:8000'   # downloads MCP: http://localhost:7021/mcp
+    labels:
+      # Locally built image; there is nothing for watchtower to pull.
+      - "com.centurylinklabs.watchtower.enable=false"
+    healthcheck:
+      # Fails when Chromium could not save here either: wrong owner or full.
+      test: ['CMD', 'python', '-c', 'import os, socket; open("/downloads/.health", "w").close(); os.remove("/downloads/.health"); socket.create_connection(("127.0.0.1", 8000), 2).close()']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  downloads: {}
+
+volumes:
+  downloads: {}

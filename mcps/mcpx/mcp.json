@@ -23,6 +23,11 @@
       "type": "sse",
       "icon": "#E67E22"
     },
+    "downloads-personal": {
+      "url": "http://host.docker.internal:7021/mcp",
+      "type": "streamable-http",
+      "icon": "#E67E22"
+    },
     "playwright-chrome": {
       "url": "http://host.docker.internal:7017/sse",
       "type": "sse",
