@@ -18,7 +18,11 @@ one; use this when the session you need exists only in your everyday Chrome.
 | `com.bobthearsonist.playwright-chrome-mcp.plist.template` | LaunchAgent that keeps the launcher running. launchd expands no variables, so install fills in `__HOME__` |
 
 The extension token lives in `~/.config/playwright-mcp/token.env`
-(`PLAYWRIGHT_MCP_EXTENSION_TOKEN`), outside the repo.
+(`PLAYWRIGHT_MCP_EXTENSION_TOKEN`), outside the repo. The same file must also set
+`PLAYWRIGHT_MCP_PROFILE_DIR_NAME` to the profile directory that has the extension
+(`profile.last_used` in Chrome's `Local State`, or Profile Path in `chrome://version`),
+for example `"Profile 1"`. Playwright cannot scan the profile folder here, so
+without it assumes `Default`.
 
 ## Install
 
@@ -72,6 +76,12 @@ again, or the next install overwrites edits made to the installed copies.
   boundary.
 
 ## Connection stability
+
+- **"Extension did not connect within 30s ... profile "Default""**: Chrome has no
+  `Default` profile directory (the only one is `Profile 1`, for example), so the
+  connect page opens in a profile without the extension and every `browser_tabs`
+  `new` opens another window and times out. Set `PLAYWRIGHT_MCP_PROFILE_DIR_NAME`
+  in `token.env` (see Layout) and restart the LaunchAgent.
 
 - **Heartbeat disabled** (`PLAYWRIGHT_MCP_PING_TIMEOUT_MS=0` in both launchers).
   By default Playwright MCP pings each client and closes its session when one
