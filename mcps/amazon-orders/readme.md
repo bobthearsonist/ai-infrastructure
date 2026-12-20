@@ -30,7 +30,7 @@ verbs onto `docker compose` ones — this service follows the same pattern.
 
 This is placement option (3) of three for a stdio MCP here; the other two are a `stdio-proxy`
 child (`../stdio-proxy/servers.home.json`) and a standalone bridged container
-(`../monarch-money/`). Choose the host bridge when the server needs the logged-in GUI session, or
+(monarch-money, whose stack is kept outside this repo). Choose the host bridge when the server needs the logged-in GUI session, or
 when its credential should not live inside the shared gateway container.
 
 A side benefit: `mcp.json` and `app.yaml` are bind-mounted, so adding a backend this way needs
