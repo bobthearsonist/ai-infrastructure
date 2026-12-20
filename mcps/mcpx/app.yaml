@@ -301,6 +301,11 @@ toolGroups:
         - browser_take_screenshot
         - browser_type
         - browser_wait_for
+      # Files the browser downloads (mcps/neko/downloads-mcp).
+      downloads-personal:
+        - downloads_list
+        - downloads_read
+        - downloads_delete
   # Real Chrome (mcps/playwright-chrome, host bridge on :7017). Drives the
   # user's own signed-in Chrome; granted to the same consumers as browser-personal.
   - name: browser-chrome

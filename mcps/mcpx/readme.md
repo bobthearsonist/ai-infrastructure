@@ -43,6 +43,7 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | photoshop             | creative           | SSE               | `mcpx-stdio-proxy:7030/servers/photoshop/sse` (uvx via proxy) |
 | playwright            | browser            | SSE               | `host.docker.internal:7007/sse` (not on ai-shared; see Security) |
 | playwright-personal   | browser-personal   | SSE               | `host.docker.internal:7016/sse` (sidecar in `mcps/neko`)      |
+| downloads-personal    | browser-personal   | streamable-http (stateless) | `host.docker.internal:7021/mcp` (files the neko browser downloads) |
 | playwright-chrome     | browser-chrome     | SSE               | `host.docker.internal:7017/sse` (host bridge, not a container) |
 | monarch-money         | personal-finance   | SSE               | `monarch-money-mcp:7012/servers/monarch-money/sse`            |
 | fantastical           | calendar           | streamable-http (stateless) | `host.docker.internal:7013/servers/fantastical/mcp` (host bridge, not a container) |
