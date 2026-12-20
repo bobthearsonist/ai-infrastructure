@@ -33,6 +33,10 @@ ALLOWED_HOSTS = [h for h in os.environ.get("ALLOWED_HOSTS", "").split(",") if h]
 # Large results are held in memory by mcpx and by clients, and the Claude API
 # rejects images over 5 MB, so binaries above this are reported, not inlined.
 MAX_INLINE_BYTES = 5 * 1024 * 1024
+# Images go to the model: base64 must stay under the API's 5 MB image limit,
+# and a long edge over 2000 px only costs tokens.
+MAX_IMAGE_BYTES = 3_750_000
+MAX_IMAGE_EDGE = 2000
 IMAGE_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}
 SNIFF = [
     (b"%PDF-", "application/pdf"),
@@ -41,6 +45,18 @@ SNIFF = [
     (b"GIF8", "image/gif"),
     (b"PK\x03\x04", "application/zip"),
 ]
+
+# The slim base image ships no mime.types, so Office formats need naming here.
+for ext, mime in {
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ".xls": "application/vnd.ms-excel",
+    ".csv": "text/csv",
+    ".ofx": "application/x-ofx",
+    ".qfx": "application/x-qfx",
+}.items():
+    mimetypes.add_type(mime, ext)
 
 mcp = FastMCP(
     "downloads",
@@ -88,14 +104,15 @@ def _visible(path: Path) -> bool:
 def _image(path: Path) -> ImageContent:
     data = path.read_bytes()
     mime = _mime(path)
-    if len(data) > MAX_INLINE_BYTES or mime not in IMAGE_TYPES:
-        img = Image.open(io.BytesIO(data))
+    img = Image.open(io.BytesIO(data))
+    if len(data) > MAX_IMAGE_BYTES or max(img.size) > MAX_IMAGE_EDGE or mime not in IMAGE_TYPES:
         img = img.convert("RGB")
+        img.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))
         quality = 85
         while True:
             buf = io.BytesIO()
             img.save(buf, "JPEG", quality=quality)
-            if buf.tell() <= MAX_INLINE_BYTES or min(img.size) < 200:
+            if buf.tell() <= MAX_IMAGE_BYTES or min(img.size) < 200:
                 break
             img = img.resize((img.width * 3 // 4, img.height * 3 // 4))
             quality = max(60, quality - 10)
