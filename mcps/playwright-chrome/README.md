@@ -82,7 +82,6 @@ again, or the next install overwrites edits made to the installed copies.
   connect page opens in a profile without the extension and every `browser_tabs`
   `new` opens another window and times out. Set `PLAYWRIGHT_MCP_PROFILE_DIR_NAME`
   in `token.env` (see Layout) and restart the LaunchAgent.
-
 - **Heartbeat disabled** (`PLAYWRIGHT_MCP_PING_TIMEOUT_MS=0` in both launchers).
   By default Playwright MCP pings each client and closes its session when one
   ping goes unanswered for 5 s. A single busy moment in mcpx or Claude Desktop
