@@ -95,6 +95,7 @@ wipes it.
    to the PDF or download URL, or `browser_click` on the site's download
    link or button. `browser_navigate` then fails with `Download is starting`;
    that is expected, the file is still saved. `browser_click` succeeds.
+   `browser_tabs` `new` with a download URL leaves a blank tab; close it.
 3. List `/downloads` again and take only the file that just appeared. Repeat
    names get ` (1)`, ` (2)` appended.
 4. Read it: `docker exec -u abc chromium_personal pdftotext -layout "/downloads/<name>.pdf" -`
