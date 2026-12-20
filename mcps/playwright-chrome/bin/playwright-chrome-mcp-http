@@ -2,6 +2,9 @@
 # HTTP Playwright MCP attached to the real Chrome profile through the Playwright
 # MCP Bridge extension, for mcpx (http://host.docker.internal:7017/mcp).
 # Listens on loopback only. Token lives in ~/.config/playwright-mcp/token.env.
+# Also set PLAYWRIGHT_MCP_PROFILE_DIR_NAME there (e.g. "Profile 1") when Chrome's
+# profile is not named "Default": with PLAYWRIGHT_MCP_EXECUTABLE_PATH set below,
+# Playwright cannot scan the profile folder and assumes "Default".
 source ~/.nvm/nvm.sh && nvm use 20.11.1 --silent
 set -a; source ~/.config/playwright-mcp/token.env; set +a
 # Open the extension's connect page through LaunchServices instead of letting
