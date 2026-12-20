@@ -25,8 +25,10 @@ signed in to. Untrusted browsing belongs on the clean `mcps/playwright` browser.
 ## Run
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
+
+`--build` rebuilds the downloads server after changes to `downloads-mcp/`.
 
 - **mcpx reconnects on its own.** It picks up a recreated sidecar within a few
   seconds. Don't restart mcpx for it: that drops every backend for every client.
@@ -65,7 +67,7 @@ instead of opening in the viewer. Use the `downloads-personal` tools:
 | Tool | What it does |
 |---|---|
 | `downloads_list` | Files, newest first. Files still downloading are counted, not listed. |
-| `downloads_read` | A file as text: PDF, Office, CSV, HTML and ZIP contents as markdown, and text files as they are. Images come back as images. Long text comes in pages via `offset` and `length`. `include_file` also returns the file itself, up to 5 MB. |
+| `downloads_read` | A file as text: PDF, Office, HTML and ZIP contents as markdown, and CSV and other text files as they are. Images come back as images. Long text comes in pages via `offset` and `length`. `include_file` also returns the file itself, up to 5 MB. |
 | `downloads_delete` | Deletes a file. Delete files when done; nothing expires on its own. |
 
 - `browser_navigate` to a download URL reports `Download is starting`; the file
