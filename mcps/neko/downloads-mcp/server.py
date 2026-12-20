@@ -121,12 +121,23 @@ def _image(path: Path) -> ImageContent:
 
 
 def _text(path: Path, mime: str) -> str:
-    if mime.startswith("text/") or mime in ("application/json", "application/xml"):
+    if mime in ("text/html", "application/xhtml+xml"):
+        pass  # markitdown turns pages into markdown without script and style noise
+    elif mime.startswith("text/") or mime in ("application/json", "application/xml"):
         return path.read_text(encoding="utf-8", errors="replace")
     try:
-        return markitdown.convert(str(path)).text_content or ""
+        text = markitdown.convert(str(path)).text_content or ""
+        error = ""
     except Exception as e:  # unsupported or damaged file
-        return f"(no text extracted: {type(e).__name__})"
+        text, error = "", type(e).__name__
+    if not text.strip():
+        # A mislabelled text file, such as an error page saved as "statement.pdf".
+        with path.open("rb") as f:
+            head = f.read(4096)
+        if b"\0" not in head:
+            return path.read_text(encoding="utf-8", errors="replace")
+        return f"(no text extracted{': ' + error if error else ''})"
+    return text
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True), structured_output=False)
@@ -161,8 +172,8 @@ def downloads_read(
 ) -> list[TextContent | ImageContent | EmbeddedResource]:
     """Reads a downloaded file by its name from downloads_list.
 
-    Returns text: PDF, Word, Excel, PowerPoint, CSV, HTML and ZIP contents as
-    markdown, text files as they are. Long text comes in pages: pass offset
+    Returns text: PDF, Word, Excel, PowerPoint, HTML and ZIP contents as
+    markdown, and CSV and other text files as they are. Long text comes in pages: pass offset
     and length (characters) for the next part. Images come back as images.
     include_file=true also returns the file itself (up to 5 MB) for clients
     that can open it.
@@ -171,9 +182,15 @@ def downloads_read(
     mime = _mime(path)
     size = path.stat().st_size
     out: list[TextContent | ImageContent | EmbeddedResource] = []
+    image = None
     if mime.startswith("image/"):
+        try:
+            image = _image(path)
+        except Exception:  # SVG, or an error page saved under an image name
+            image = None
+    if image:
         out.append(TextContent(type="text", text=f"{name}: {mime}, {size} bytes"))
-        out.append(_image(path))
+        out.append(image)
     else:
         text = _text(path, mime)
         start = max(0, offset)
