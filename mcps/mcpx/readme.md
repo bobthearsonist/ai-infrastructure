@@ -121,9 +121,10 @@ Both services in `personal-finance` carry an **explicit read-only tool
 allowlist**, never `"*"`. For monarch-money that followed a `"*"` once exposing
 all 39 tools including `delete_account`; amazon-orders follows the same
 discipline, withholding `sign_in` (would let any consumer trigger a browser auth
-flow) and `update_config`. agentgateway cannot filter per-tool, so the same
-backends reached through *that* gateway expose everything — gate writes at the
-client permission layer there.
+flow) and `update_config`. agentgateway cannot filter per-tool, so behind *that* gateway read-only has to
+come from the backend: monarch-money registers only read tools unless its own
+server config enables writes, while amazon-orders' two write tools still need
+gating at the client permission layer.
 
 `browser-personal` and `browser-chrome` carry the same explicit 22-tool list.
 It withholds `browser_run_code_unsafe` (arbitrary code, which can reach the
