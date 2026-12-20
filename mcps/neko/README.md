@@ -84,8 +84,11 @@ than the devices that should drive this browser.
 ## Security model
 
 - Nothing is published beyond `127.0.0.1`; the tailnet viewer goes through
-  the `tailscale-neko` sidecar's Serve config (tailnet only, never Funnel). CDP (9222) is never published: only the sidecar, inside the
-  browser's network namespace, reaches it.
+  the `tailscale-neko` sidecar's Serve config (tailnet only, never Funnel). CDP (9222) is never published: only containers inside the
+  browser's network namespace reach it (the sidecar, and any stack that joins
+  it with `network_mode: container:chromium_personal`). Recreate those after
+  recreating `chromium_personal`; a plain restart cannot rejoin a namespace
+  whose container ID changed.
 - `SELKIES_ALLOWED_ORIGINS` blocks cross-site WebSocket hijacking of the viewer.
   The image's default (`*`) would let any page in a browser holding the
   viewer's basic auth drive this browser.
@@ -107,10 +110,14 @@ than the devices that should drive this browser.
   return only a link; those files stay there in plain text until the container
   is recreated.
 - `DeveloperToolsAvailability: 0` in `config/policies.json` stops DevTools and
-  CDP from attaching to policy-installed extensions, so no CDP client (the
-  sidecar, or anything that reaches 9222 or 7016) can run code in Keeper's
-  service worker or pages and read an unlocked vault. Web pages stay fully
-  drivable. Value `1` would allow it, and nothing here needs it.
+  CDP from attaching to policy-installed extensions' own targets, so no CDP
+  client can run code in Keeper's service worker or extension pages. Web pages
+  stay fully drivable. Value `1` would allow it, and nothing here needs it.
+  It does not cover Keeper's content scripts: inside every ordinary page, a
+  client with page-level CDP (anything that reaches 9222 or 7016) can see
+  Keeper's isolated world and could run code there, which talks to Keeper's
+  service worker as Keeper. Only an authenticated or unreachable 7016 closes
+  that.
 - Keeper stays usable in this browser by design. Agent behaviour around it,
   sign-in hand-off and page-content prompt injection is governed by prompt
   guardrails: machine-local agent instructions kept outside this repo, and a
