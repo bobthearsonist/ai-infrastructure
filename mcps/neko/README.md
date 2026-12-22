@@ -14,7 +14,7 @@ signed in to. Untrusted browsing belongs on the clean `mcps/playwright` browser.
 |---|---|
 | `docker-compose.yml` | `chromium-personal` (linuxserver/chromium); the `mcp-playwright-personal` sidecar in its network namespace; `mcp-downloads-personal`; the `tailscale-neko` viewer node |
 | `config/policies.json` | Managed Chrome policy |
-| `config/wrapped-chromium` | Launcher: Chromium sandbox on, stale profile locks cleared |
+| `config/wrapped-chromium` | Launcher: Chromium sandbox on, stale profile locks cleared, relaunch backoff |
 | `config/tailscale-serve.json` | Serves the viewer on the tailnet |
 | `config/google-chrome.conf` | Unused: launcher for the neko (WebRTC) image, for hosts with real host networking |
 | `downloads-mcp/` | The downloads MCP server |
@@ -35,6 +35,10 @@ docker compose up -d --build
 - **Recreate anything that joins the browser's network namespace.** A container
   with `network_mode: container:chromium_personal` cannot rejoin after
   `chromium_personal` is recreated, so recreate it too.
+- **Chromium reopens on its own.** `RESTART_APP` turns on the image's watchdog,
+  which relaunches Chromium about a second after its last window closes or it
+  crashes. If it exits within 10 seconds of starting, `config/wrapped-chromium`
+  waits 15 seconds first. To keep the browser closed, stop the container.
 - **Bumping the image:** diff `config/wrapped-chromium` against the image's
   `/usr/bin/wrapped-chromium`.
 
