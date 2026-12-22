@@ -1,0 +1,11 @@
+{
+  "name": "slack-duet-relay",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-01",
+  "durable_objects": {
+    "bindings": [{ "name": "QUEUE", "class_name": "RelayQueue" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RelayQueue"] }],
+  "vars": { "MAX_FIRES_PER_HOUR": "20" },
+  "observability": { "enabled": true }
+}
