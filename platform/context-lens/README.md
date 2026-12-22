@@ -12,7 +12,7 @@ Local reverse proxy that intercepts LLM API calls from coding agents and visuali
 The Docker Compose stack runs two services:
 
 - **context-lens** -- the proxy (4040) and web UI (4041), installed from npm at startup.
-- **mitmproxy** -- a forward proxy (8080) that intercepts HTTPS traffic from tools that can't set a custom base URL (VS Code Copilot, Codex, etc.) and forwards captures to the ingest API.
+- **mitmproxy** -- a forward proxy (host port 18080) that intercepts HTTPS traffic from tools that can't set a custom base URL (VS Code Copilot, Codex, etc.) and forwards captures to the ingest API.
 
 ### Quick start
 
@@ -27,7 +27,7 @@ docker compose up -d
 | ---- | --------------- | -------------------------------------------- |
 | 4040 | Proxy           | `ANTHROPIC_BASE_URL` override for Claude Code |
 | 4041 | Web UI / API    | Analysis dashboard and ingest endpoint        |
-| 8080 | mitmproxy       | HTTPS forward proxy for Copilot, Codex, etc. |
+| 18080 | mitmproxy      | HTTPS forward proxy for Copilot, Codex, etc. Set `MITMPROXY_PORT` in `.env` to change it |
 
 ### Environment (`.env`)
 
@@ -98,9 +98,9 @@ This runs three processes inside the container via `concurrently`:
 | ---- | --------------- | -------------------------------- |
 | 4040 | Proxy           | LLM API interception             |
 | 4041 | Analysis API    | Auto-restart on backend changes  |
-| 5173 | Vite dev server | UI hot-reload (dev mode only)    |
+| 5175 | Vite dev server | UI hot-reload (dev mode only)    |
 
-In dev mode, open `http://localhost:5173` for the UI (Vite serves it with HMR). The API on 4041 still works but the UI there won't hot-reload.
+In dev mode, open `http://localhost:5175` for the UI (Vite serves it with HMR). The API on 4041 still works but the UI there won't hot-reload.
 
 ### Switching worktrees
 
@@ -223,7 +223,7 @@ If you switch to a raw `anthropic/claude-*` model ID, set `ANTHROPIC_BASE_URL` t
 
 ### VS Code Copilot, Codex, and other HTTPS-only tools
 
-These tools can't set a custom base URL, so they go through mitmproxy on port 8080 instead.
+These tools can't set a custom base URL, so they go through mitmproxy on port 18080 (`MITMPROXY_PORT`) instead.
 
 **Option A: PAC file** — a `proxy.pac` is included that routes `githubcopilot.com` and `api.anthropic.com` through mitmproxy:
 
@@ -233,12 +233,14 @@ These tools can't set a custom base URL, so they go through mitmproxy on port 80
 "http.proxyStrictSSL": false
 ```
 
+> The PAC file names the proxy port itself. Set it to the port mitmproxy is published on (18080 unless you changed `MITMPROXY_PORT`).
+
 > Replace `/path/to/` with your actual home directory (e.g., `C:/Users/YourName` on Windows, `/Users/yourname` on macOS).
 
 **Option B: Environment variable**
 
 ```bash
-https_proxy=http://localhost:8080 SSL_CERT_FILE=~/.mitmproxy/mitmproxy-ca-cert.pem codex "prompt"
+https_proxy=http://localhost:18080 SSL_CERT_FILE=~/.mitmproxy/mitmproxy-ca-cert.pem codex "prompt"
 ```
 
 ## Platform-Specific Setup
