@@ -6,6 +6,7 @@ services:
       target: nvidia
     image: qdrant-mcp-indexer:nvidia
     environment:
+      - INDEXER_ACCEL=nvidia
       - NVIDIA_VISIBLE_DEVICES=all
     deploy:
       resources:

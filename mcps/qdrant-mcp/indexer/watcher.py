@@ -122,6 +122,8 @@ class FileFilter(NamedTuple):
     stat_ok: Callable[[os.stat_result], bool]
     # Drop files git ignores, as the repo indexer does (filters.git_listing).
     respect_gitignore: bool = False
+    # The repo indexer skips file symlinks; the vault indexer reads through them.
+    follow_symlinks: bool = False
 
 
 def _build_file_filter(
@@ -151,6 +153,7 @@ def _build_file_filter(
             lambda d: d in vault_skip,
             vault_name_ok,
             lambda st: S_ISREG(st.st_mode),
+            follow_symlinks=True,
         )
     if extensions:
         return FileFilter(
@@ -398,10 +401,10 @@ def take_snapshot(
                 if not flt.name_ok(root, dirpath, fn):
                     continue
                 fp = os.path.join(dirpath, fn)
-                # follow_symlinks=False: a symlink reports S_IFLNK and fails
-                # stat_ok's regular-file check, matching the indexer.
+                # Unfollowed, a symlink reports S_IFLNK and fails stat_ok's
+                # regular-file check.
                 try:
-                    st = os.stat(fp, follow_symlinks=False)
+                    st = os.stat(fp, follow_symlinks=flt.follow_symlinks)
                 except OSError:
                     continue
                 if flt.stat_ok(st):

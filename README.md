@@ -83,8 +83,8 @@ package "Code Intelligence" as code_intel #ECEFF1 {
     component "qdrant-mcp\n:7020 (mcp-proxy)\n4 named servers · 8 tools" as qdrant_mcp #FFCC80
     component "qdrant (vector DB)\n:6333 (HTTP) · :6334 (gRPC)\n""code-work__jina"" · ""code-public__jina""\n""notes-work"" · ""notes-personal""" as qdrant #CE93D8
     component "obsidian-watcher\n(sidecar, :cpu image)" as obs_watcher #FFE0B2
-    component "repo-watcher-work\n(sidecar, :gpu image)" as repo_watcher_work #FFE0B2
-    component "repo-watcher-public\n(sidecar, :gpu image)" as repo_watcher_public #FFE0B2
+    component "repo-watcher-work\n(sidecar, image per INDEXER_ACCEL)" as repo_watcher_work #FFE0B2
+    component "repo-watcher-public\n(sidecar, image per INDEXER_ACCEL)" as repo_watcher_public #FFE0B2
   }
   component "<b>Graphify MCP container</b>\nServes the index over Streamable HTTP\nOptional; outside the Compose stack" as graphify_mcp #FFE0B2
 }
@@ -229,8 +229,8 @@ Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy 
 | ------- | ------------ | ---------- |
 | qdrant | Vector database for RAG embeddings. 4 collections: `code-work__jina`, `code-public__jina`, `notes-work`, `notes-personal` | :6333 (HTTP), :6334 (gRPC) |
 | qdrant-mcp | mcp-proxy hosting 4 named MCP servers (one per collection) from a single `servers.json`; FastEmbed-powered semantic search | :7020 |
-| repo-watcher-work | Watches `/repos`, reindexes into `code-work__jina` (`:gpu` image) | — |
-| repo-watcher-public | Watches `/repos`, reindexes into `code-public__jina` (`:gpu` image) | — |
+| repo-watcher-work | Watches `/repos`, reindexes into `code-work__jina` (image set by `INDEXER_ACCEL`) | — |
+| repo-watcher-public | Watches `/repos`, reindexes into `code-public__jina` (image set by `INDEXER_ACCEL`) | — |
 | obsidian-watcher | Watches `/vault`, routes `0 Work` into `notes-work` and the remaining eligible notes into `notes-personal` (`:cpu` image) | — |
 
 Three independent watchers, one per corpus — nothing coordinates them, and each holds its
@@ -426,6 +426,8 @@ docker compose up -d
 
 ```bash
 cd mcps/qdrant-mcp
+# What this machine embeds on
+echo 'INDEXER_ACCEL=<cpu, nvidia or intel>' >> .env
 # Set vault + repos paths from local config (used by watcher sidecars)
 export VAULT_PATH="$(~/ai/skills/obsidian-notes/scripts/vault.sh --default)"
 export REPOS_BASE="$(yq '.repos.base_path' ~/ai/local.yaml)"

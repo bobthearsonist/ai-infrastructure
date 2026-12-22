@@ -4,8 +4,8 @@
 #
 # Mirrors watcher-repos.yaml but with a distinct lockfile path so the
 # two watchers (work + public) don't trip each other. The collection
-# selection is driven by the mounted repos.yaml (repos-public.yaml
-# specifies qdrant_collection: code-public), not by anything here.
+# selection is driven by the mounted indexer config (repos-public.yaml
+# specifies qdrant_collection: code-public__jina), not by anything here.
 
 # =============================================================================
 # REQUIRED: Path inside the container to watch (recursive)
