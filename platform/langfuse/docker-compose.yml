@@ -31,7 +31,7 @@ services:
         condition: service_healthy
     environment: &langfuse-env # Core settings
       NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3100}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://langfuse:langfuse@langfuse-postgres:5432/langfuse}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://langfuse:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@langfuse-postgres:5432/langfuse}
 
       # Security - CHANGE THESE IN .env FILE
       SALT: ${SALT:-changeme-generate-random-salt}
@@ -72,7 +72,7 @@ services:
       # Redis
       REDIS_HOST: ${REDIS_HOST:-langfuse-redis}
       REDIS_PORT: ${REDIS_PORT:-6379}
-      REDIS_AUTH: ${REDIS_AUTH:-langfuse-redis-secret}
+      REDIS_AUTH: ${REDIS_AUTH:?set REDIS_AUTH in .env}
       REDIS_TLS_ENABLED: ${REDIS_TLS_ENABLED:-false}
     networks:
       - langfuse-internal
@@ -87,7 +87,7 @@ services:
       - "3100:3000" # Langfuse UI (using 3100 to avoid conflicts with Grafana on 3000)
     environment:
       <<: *langfuse-env
-      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-changeme-generate-random-secret}
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?set NEXTAUTH_SECRET in .env}
 
       # Optional: Pre-initialize org/project (headless mode)
       LANGFUSE_INIT_ORG_ID: ${LANGFUSE_INIT_ORG_ID:-}
@@ -114,7 +114,7 @@ services:
     ports:
       - "3101:3101" # MCP endpoint with auth (internal use by agentgateway)
     environment:
-      - LANGFUSE_AUTH_TOKEN=${LANGFUSE_MCP_AUTH_TOKEN:-cGstbGYtbG9jYWwtZGV2LXB1YmxpYy1rZXk6c2stbGYtbG9jYWwtZGV2LXNlY3JldC1rZXk=}
+      - LANGFUSE_AUTH_TOKEN=${LANGFUSE_MCP_AUTH_TOKEN:?set LANGFUSE_MCP_AUTH_TOKEN in .env}
     volumes:
       - ./mcp-auth-proxy.conf:/etc/nginx/templates/default.conf.template:ro
     command: >
@@ -186,7 +186,7 @@ services:
     container_name: langfuse-redis
     restart: unless-stopped
     command: >
-      --requirepass ${REDIS_AUTH:-langfuse-redis-secret}
+      --requirepass ${REDIS_AUTH:?set REDIS_AUTH in .env}
       --maxmemory-policy noeviction
     healthcheck:
       test:
@@ -194,7 +194,7 @@ services:
           "CMD",
           "redis-cli",
           "-a",
-          "${REDIS_AUTH:-langfuse-redis-secret}",
+          "${REDIS_AUTH:?set REDIS_AUTH in .env}",
           "ping",
         ]
       interval: 3s
@@ -209,7 +209,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-langfuse}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-langfuse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:-langfuse}
     ports:
       - "127.0.0.1:5433:5432" # Only localhost, using 5433 to avoid conflicts
