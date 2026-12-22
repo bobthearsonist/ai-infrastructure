@@ -74,6 +74,8 @@ services:
     build:
       context: ./indexer
       target: cpu
+    # Shared with the watcher, whose builds then update this one too.
+    image: qdrant-mcp-indexer:cpu
     container_name: obsidian-indexer
     mem_limit: 2g
     command: ["python", "index_obsidian.py", "--config", "/app/indexer.yaml"]

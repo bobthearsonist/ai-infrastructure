@@ -304,11 +304,14 @@ class Indexer:
 
         for collection in self.collections:
             self.ensure_collection(client, collection)
+        existing = {c.name for c in client.get_collections().collections}
 
         lock = None if dry_run else lock_state(self.state_file)  # held until exit
         prev_state = self.load_state()
         if force:
             prev_state = mark_stale(prev_state)
+            if not dry_run:
+                self.save_state(prev_state)  # a run that dies early still re-embeds
         new_state = {}
         stats = {
             "skipped": 0,
@@ -423,11 +426,11 @@ class Indexer:
             if not dry_run:
                 # Delete old points for this file first
                 old_chunk_count = prev_state.get(rel_str, {}).get("chunks", 0)
-                if old_chunk_count > 0:
+                old_collection = prev_state.get(rel_str, {}).get("collection", collection)
+                if old_chunk_count > 0 and old_collection in existing:
                     old_ids = [
                         self.make_point_id(rel_str, i) for i in range(old_chunk_count)
                     ]
-                    old_collection = prev_state[rel_str].get("collection", collection)
                     client.delete(
                         collection_name=old_collection, points_selector=old_ids
                     )
@@ -498,7 +501,7 @@ class Indexer:
             old_ids = [
                 self.make_point_id(del_file, i) for i in range(old.get("chunks", 0))
             ]
-            if old_ids and not dry_run:
+            if old_ids and old_collection in existing and not dry_run:
                 client.delete(
                     collection_name=old_collection,
                     points_selector=old_ids,

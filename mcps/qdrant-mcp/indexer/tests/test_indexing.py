@@ -6,6 +6,7 @@ Needs the indexer's dependencies, so run it in the CPU image (see the README).
 import contextlib
 import gc
 import io
+import json
 import multiprocessing
 import os
 import sys
@@ -38,6 +39,8 @@ class FakeQdrant:
         self.points.update({(collection_name, p.id): p.payload["metadata"]["file_path"] for p in points})
 
     def delete(self, collection_name, points_selector):
+        if collection_name not in [c.name for c in self.get_collections().collections]:
+            raise ValueError(f"Collection {collection_name} not found")
         for point_id in points_selector:
             self.points.pop((collection_name, point_id), None)
 
@@ -169,6 +172,34 @@ class IndexerTest(unittest.TestCase):
                 self.run_vault({"work": ["Projects", "Recipes"]}, **kwargs)
                 self.assertEqual(self.qdrant.counts("personal"), {})
                 self.assertEqual(self.qdrant.counts("work"), {"Recipes/a.md": 1})
+
+    def test_note_moves_out_of_a_collection_that_is_gone(self):
+        (self.repo / "a.md").write_text(NOTE)
+        self.run_vault({"work": []})
+        state = json.loads(self.state.read_text())
+        state["a.md"]["collection"] = "dropped"
+        self.state.write_text(json.dumps(state))
+        self.run_vault({"work": []})
+        self.assertEqual(json.loads(self.state.read_text())["a.md"]["collection"], "personal")
+
+    def test_forced_run_that_dies_early_is_retried(self):
+        (self.repo / "a.md").write_text(NOTE)
+        (self.repo / "a.py").write_text("a")
+        for run, force in ((self.run_indexer, ["--force"]), (self.run_vault, [])):
+            args = [{"work": []}] if run == self.run_vault else []
+            kwargs = {"force": True} if run == self.run_vault else {}
+            self.state.unlink(missing_ok=True)
+            self.qdrant.points = {}
+            run(*args)
+            before = len(self.qdrant.points)
+            with mock.patch.object(self.qdrant, "upsert", side_effect=RuntimeError):
+                try:
+                    run(*args, *force, **kwargs)
+                except RuntimeError:
+                    pass
+            gc.collect()
+            run(*args)
+            self.assertEqual(len(self.qdrant.points), before, run.__name__)
 
     def test_deleted_and_emptied_notes_lose_their_points(self):
         for name in ("gone.md", "emptied.md", "kept.md"):

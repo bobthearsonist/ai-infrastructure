@@ -294,32 +294,19 @@ cp indexer.yaml.example indexer.yaml
 #   - vault_path comes from ~/ai/local.yaml (machine-specific) — not in this file
 #   - Define one or more `collections:` and `routing:` rules to map vault folders to collections
 #   - Set skip_unrouted: true to ignore files outside any routing rule (e.g., work-only machine)
-
-# Create virtual environment
-python3 -m venv .venv
-source .venv/bin/activate  # Linux/Mac
-# .venv\Scripts\activate   # Windows
-
-pip install -r requirements.txt
 ```
 
 #### Usage
 
 ```bash
-cd indexer
-source .venv/bin/activate
-
-# Index using config file (recommended)
-python index_obsidian.py --config indexer.yaml
-
 # Incremental index (skips unchanged files)
-python index_obsidian.py --config indexer.yaml
+bash indexer/run.sh obsidian
 
-# Full re-index
-python index_obsidian.py --config indexer.yaml --force
+# Re-embed every note
+bash indexer/run.sh obsidian --force
 
 # Preview without writing
-python index_obsidian.py --config indexer.yaml --dry-run
+bash indexer/run.sh obsidian --dry-run
 ```
 
 #### Configuration (indexer.yaml)
@@ -374,18 +361,6 @@ default_collection: notes-personal
 
 After a route changes, the next run moves the notes it affects: their points leave the old
 collection. `--force` is not needed.
-
-#### First-Time Setup
-
-```bash
-cd indexer
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp indexer.yaml.example indexer.yaml
-# Edit indexer.yaml with your vault path and preferences
-python index_obsidian.py --config indexer.yaml
-```
 
 ## Client Configuration
 
@@ -639,8 +614,7 @@ embeds on the hardware this machine sets in [`INDEXER_ACCEL`](#embedding-hardwar
    patterns, the file-size cap and the minified-file check
 3. Skips unchanged files — state is per scope: `.index_repos_state_work.json` /
    `.index_repos_state_public.json` in `INDEXER_STATE_DIR` (the `indexer-state` volume).
-   Each entry holds the file's MD5 plus the mtime/size seen when it was hashed; a
-   matching mtime/size lets the run skip reading the file at all
+   Each entry holds the file's MD5, which decides whether it changed
 4. Loads the embedding model only once a file actually needs embedding, so a run in
    which nothing changed never loads CUDA or the model
 5. Detects language from file extension for code-aware chunking
@@ -726,6 +700,17 @@ after changing its repo list, skip rules or `watcher-*.yaml`, and `qdrant-mcp` a
 
 The containers also need `VAULT_PATH` (the vault) and `REPOS_BASE` (the folder holding the
 repositories), in the environment or in `.env`. `run.sh` reads both from `~/ai/local.yaml`.
+
+### Moving state from an older setup
+
+The watchers read their state from the `indexer-state` volume. State kept anywhere else has
+to be copied in before a watcher first starts, or it re-embeds its whole corpus and leaves
+the points of files removed meanwhile. Stop the old watcher first:
+
+```bash
+docker run --rm -v "$PWD/indexer:/from:ro" -v qdrant-mcp_indexer-state:/state alpine \
+  cp /from/.index_repos_state_public.json /state/
+```
 
 ### Embedding hardware
 
