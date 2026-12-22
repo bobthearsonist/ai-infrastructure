@@ -50,6 +50,8 @@ REQUIRED_EMBEDDING_KEYS = [
     "max_chunk_chars",
 ]
 
+UPSERT_BATCH_SIZE = 100
+
 
 # Deleting more than half the indexed files, and at least this many, in one
 # run is held back unless --allow-mass-delete is given.
@@ -423,7 +425,14 @@ class Indexer:
                         collection_name=old_collection, points_selector=old_ids
                     )
 
-                client.upsert(collection_name=collection, points=points)
+                # Bound request size for unusually large notes. Qdrant rejects
+                # HTTP payloads over 32 MiB, while a file can produce thousands
+                # of vector-bearing points even with small text chunks.
+                for start in range(0, len(points), UPSERT_BATCH_SIZE):
+                    client.upsert(
+                        collection_name=collection,
+                        points=points[start : start + UPSERT_BATCH_SIZE],
+                    )
 
             new_state[rel_str] = {
                 "hash": h,

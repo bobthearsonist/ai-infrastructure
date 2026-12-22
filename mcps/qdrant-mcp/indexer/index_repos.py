@@ -498,9 +498,12 @@ def walk_repo(repo_path: Path, cfg: dict):
             # trip to the host filesystem on a Docker Desktop bind mount.
             if not should_index_file(fpath, cfg):
                 continue
+            # lstat, not stat: a file symlink reports S_IFLNK and fails the
+            # regular-file check, keeping the corpus inside the repo roots
+            # (symlinks can point at mutable user config or external data).
             try:
-                st = fpath.stat()
-            except OSError:  # broken symlink, or removed since the listing
+                st = fpath.lstat()
+            except OSError:  # removed since the listing
                 continue
             if not should_index_stat(st, cfg):
                 oversized += S_ISREG(st.st_mode)

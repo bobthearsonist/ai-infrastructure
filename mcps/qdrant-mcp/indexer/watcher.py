@@ -157,7 +157,7 @@ def _build_file_filter(
             f"watched_extensions fallback {sorted(extensions)}",
             lambda d: d in skip_dirs or d.endswith(".egg-info"),
             lambda root, dirpath, fn: Path(fn).suffix.lower() in extensions,
-            lambda st: True,
+            lambda st: S_ISREG(st.st_mode),
         )
     return None
 
@@ -398,8 +398,10 @@ def take_snapshot(
                 if not flt.name_ok(root, dirpath, fn):
                     continue
                 fp = os.path.join(dirpath, fn)
+                # follow_symlinks=False: a symlink reports S_IFLNK and fails
+                # stat_ok's regular-file check, matching the indexer.
                 try:
-                    st = os.stat(fp)
+                    st = os.stat(fp, follow_symlinks=False)
                 except OSError:
                     continue
                 if flt.stat_ok(st):
