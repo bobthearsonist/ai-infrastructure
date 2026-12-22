@@ -1,4 +1,4 @@
-"""Repo indexer and watcher behaviour against an in-memory Qdrant.
+"""Indexer and watcher behaviour against an in-memory Qdrant.
 
 Needs the indexer's dependencies, so run it in the CPU image (see the README).
 """
@@ -19,8 +19,12 @@ import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import index_obsidian  # noqa: E402
 import index_repos  # noqa: E402
+import run_state  # noqa: E402
 import watcher  # noqa: E402
+
+NOTE = "Long enough that the vault chunker does not drop it. " * 3  # one chunk
 
 
 class FakeQdrant:
@@ -28,20 +32,20 @@ class FakeQdrant:
         self.points = {}
 
     def get_collections(self):
-        return SimpleNamespace(collections=[SimpleNamespace(name="test")])
+        return SimpleNamespace(collections=[SimpleNamespace(name=n) for n in ("test", "work", "personal")])
 
     def upsert(self, collection_name, points):
-        self.points.update({p.id: p.payload["metadata"]["file_path"] for p in points})
+        self.points.update({(collection_name, p.id): p.payload["metadata"]["file_path"] for p in points})
 
     def delete(self, collection_name, points_selector):
         for point_id in points_selector:
-            self.points.pop(point_id, None)
+            self.points.pop((collection_name, point_id), None)
 
     def get_collection(self, name):
         return SimpleNamespace(points_count=len(self.points))
 
-    def counts(self):
-        files = list(self.points.values())
+    def counts(self, collection="test"):
+        files = [f for (c, _), f in self.points.items() if c == collection]
         return {f: files.count(f) for f in files}
 
 
@@ -50,7 +54,7 @@ class FakePipeline:
 
     embedded = []
 
-    def __init__(self, *args):
+    def __init__(self, *args, **kwargs):
         self.chunker = SimpleNamespace(chunk=lambda text, language: text.split("\n"))
         self.embedder = self
 
@@ -60,7 +64,7 @@ class FakePipeline:
 
 
 def hold_lock(path, ready, release):
-    lock = index_repos.lock_state(Path(path))
+    lock = run_state.lock_state(Path(path))
     ready.set()
     release.wait(10)
     lock.close()
@@ -129,6 +133,51 @@ class IndexerTest(unittest.TestCase):
         self.run_indexer()
         self.assertEqual(self.qdrant.counts(), {"a.py": 1})
         self.assertEqual(len(FakePipeline.embedded), 2)
+
+    def test_file_that_fails_keeps_its_points_tracked(self):
+        (self.repo / "a.py").write_text("a\nb\nc")
+        self.run_indexer()
+        (self.repo / "a.py").write_text("x")
+        with mock.patch.object(FakePipeline, "passage_embed", side_effect=RuntimeError):
+            self.run_indexer()
+        gc.collect()
+        self.run_indexer()
+        self.assertEqual(self.qdrant.counts(), {"a.py": 1})
+
+    def run_vault(self, routing, **kwargs):
+        example = Path(index_repos.__file__).with_name("indexer.yaml.example")
+        cfg = yaml.safe_load(example.read_text())
+        cfg.update(
+            collections=["work", "personal"], routing=routing, skip_unrouted=False,
+            default_collection="personal", qdrant_url="http://unused",
+        )
+        with (
+            mock.patch.object(index_obsidian, "get_vault_path", lambda: self.repo),
+            mock.patch.object(index_obsidian, "QdrantClient", lambda **kw: self.qdrant),
+            mock.patch.object(index_obsidian, "TextEmbedding", FakePipeline),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            index_obsidian.Indexer(cfg, state_file=str(self.state)).run(**kwargs)
+
+    def test_rerouted_note_moves_collection(self):
+        (self.repo / "Recipes").mkdir()
+        (self.repo / "Recipes" / "a.md").write_text(NOTE)
+        for kwargs in ({}, {"force": True}):
+            with self.subTest(**kwargs):
+                self.run_vault({"work": ["Projects"]})
+                self.assertEqual(self.qdrant.counts("personal"), {"Recipes/a.md": 1})
+                self.run_vault({"work": ["Projects", "Recipes"]}, **kwargs)
+                self.assertEqual(self.qdrant.counts("personal"), {})
+                self.assertEqual(self.qdrant.counts("work"), {"Recipes/a.md": 1})
+
+    def test_deleted_and_emptied_notes_lose_their_points(self):
+        for name in ("gone.md", "emptied.md", "kept.md"):
+            (self.repo / name).write_text(NOTE)
+        self.run_vault({"work": []})
+        (self.repo / "gone.md").unlink()
+        (self.repo / "emptied.md").write_text("")
+        self.run_vault({"work": []}, force=True)
+        self.assertEqual(self.qdrant.counts("personal"), {"kept.md": 1})
 
     def test_dry_run_writes_nothing(self):
         (self.repo / "a.py").write_text("a")

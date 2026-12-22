@@ -8,9 +8,6 @@ FROM python:3.12-slim
 # Host-header enforcement), so upgrade deliberately and re-check the CMD flags.
 RUN pip install --no-cache-dir mcp-proxy==0.14.0 mcp-server-qdrant
 
-# Copy server configuration
-COPY servers.json /config/servers.json
-
 EXPOSE 7020
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=5 \
