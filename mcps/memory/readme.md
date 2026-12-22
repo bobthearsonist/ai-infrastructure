@@ -15,7 +15,7 @@ to avoid concurrent-write race conditions on `memory.jsonl`.
 - Transport: stdio → SSE via `mcp-proxy` wrapper
 - Port: `7040`
 - SSE endpoint: `/servers/memory/sse`
-- Data: `/data/memory/memory.jsonl` (bind-mounted from host)
+- Data: `/data/memory/memory.jsonl` (bind-mounted from `~/AI/memory` via `.env`)
 
 ## Usage
 

@@ -25,9 +25,10 @@ The existing infrastructure provides semantic search capabilities across multipl
 
 | Collection | Content | MCP Tool |
 |------------|---------|----------|
-| `code` | Indexed Git repository source code | `qdrant-code_qdrant-find` |
-| `work` | Obsidian work notes | `qdrant-work_qdrant-find` |
-| `personal` | Personal Obsidian vault content | `qdrant-personal_qdrant-find` |
+| `code-work__jina` | Work repository source code | `qdrant-code-work_qdrant-find` |
+| `code-public__jina` | Personal repository source code | `qdrant-code-public_qdrant-find` |
+| `notes-work` | Obsidian work notes | `qdrant-notes-work_qdrant-find` |
+| `notes-personal` | Personal Obsidian vault content | `qdrant-notes-personal_qdrant-find` |
 
 ### Features
 

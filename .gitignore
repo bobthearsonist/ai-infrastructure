@@ -63,6 +63,7 @@ mcps/qdrant-mcp/indexer/repos-public.yaml
 mcps/qdrant-mcp/indexer/watcher-obsidian.yaml
 mcps/qdrant-mcp/indexer/watcher-repos.yaml
 mcps/qdrant-mcp/indexer/watcher-repos-public.yaml
+mcps/qdrant-mcp/indexer/watcher-repos-public-cpu.yaml
 mcps/qdrant-mcp/indexer/.index_state.json
 mcps/qdrant-mcp/indexer/.index_repos_state.json
 mcps/qdrant-mcp/indexer/.index_repos_state_work.json
@@ -92,3 +93,6 @@ docs/session-thought.md
 
 # graphify per-repo graph artifacts (built locally, not source-controlled)
 graphify-out/
+
+# OpenCode per-project runtime files
+.opencode/

@@ -27,7 +27,7 @@ All targets live inside one `backends[0].mcp.targets` array (single block — se
 | kapture                     | SSE             | `agentgateway-stdio-proxy:7030/servers/kapture/sse`                |
 | azure-devops                | SSE             | `agentgateway-stdio-proxy:7030/servers/azure-devops/sse`           |
 | memory                      | SSE             | `memory_mcp:7040/servers/memory/sse`                               |
-| qdrant-{work,personal,code} | SSE             | `qdrant-mcp:7020/servers/qdrant-*/sse`                             |
+| qdrant-{notes-work,notes-personal,code-work,code-public} | SSE | `qdrant-mcp:7020/servers/qdrant-*/sse`                    |
 | context7                    | streamable-http | `context7_mcp:7008/mcp`                                            |
 | playwright                  | SSE             | `host.docker.internal:7007/sse`                                    |
 | hass-mcp                    | SSE             | `agentgateway-stdio-proxy:7030/servers/hass-mcp/sse`               |
