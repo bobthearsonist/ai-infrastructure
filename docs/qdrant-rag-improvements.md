@@ -23,11 +23,9 @@ The existing infrastructure provides semantic search capabilities across multipl
 
 ### Collections
 
-| Collection | Content | MCP Tool |
-|------------|---------|----------|
-| `code` | Indexed Git repository source code | `qdrant-code_qdrant-find` |
-| `work` | Obsidian work notes | `qdrant-work_qdrant-find` |
-| `personal` | Personal Obsidian vault content | `qdrant-personal_qdrant-find` |
+Collections are set up per deployment, each with its own MCP server. Source code and notes are
+kept apart because they use different embedding models. See
+[`servers.json.example`](../mcps/qdrant-mcp/servers.json.example).
 
 ### Features
 

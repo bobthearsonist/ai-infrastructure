@@ -92,3 +92,6 @@ docs/session-thought.md
 
 # graphify per-repo graph artifacts (built locally, not source-controlled)
 graphify-out/
+
+# OpenCode per-project runtime files
+.opencode/
