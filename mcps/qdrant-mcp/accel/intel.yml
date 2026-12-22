@@ -1,0 +1,18 @@
+# Embeds through ONNX Runtime's OpenVINO provider on an Intel iGPU, under Docker
+# Desktop on WSL2. WSL2 exposes the GPU as /dev/dxg with user-space libs under
+# /usr/lib/wsl. The NPU is not reachable from WSL2 containers.
+services:
+  indexer:
+    build:
+      context: ../indexer
+      target: intel
+    image: qdrant-mcp-indexer:intel
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+    environment:
+      - OPENVINO_DEVICE=GPU
+      - OPENVINO_CACHE_DIR=/root/.cache/fastembed/openvino
+    # Tokenizing and chunking still run on the CPU.
+    cpus: 4

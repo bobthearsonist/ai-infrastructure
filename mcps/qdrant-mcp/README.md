@@ -621,8 +621,8 @@ bash indexer/run.sh repos --dry-run
 REPOS_CONFIG=repos-public.yaml bash indexer/run.sh repos
 ```
 
-`run.sh` embeds on the CPU unless it detects a GPU; see [CPU and GPU](#cpu-and-gpu). A
-one-shot run shares its corpus's state with the watcher, so it is incremental too.
+A one-shot run shares its corpus's state with the watcher, so it is incremental too. It
+embeds on the hardware this machine sets in [`INDEXER_ACCEL`](#embedding-hardware).
 
 ### How It Works
 
@@ -703,32 +703,24 @@ QDRANT_MCP_CONFIG=/path/to/private-repo/config/qdrant-mcp/servers.json
 
 They default to `./indexer` and `./servers.json`. Copy each `*.example` to start.
 
-### CPU and GPU
+### Embedding hardware
 
-Everything runs on the CPU by default, on any host. A GPU is opt-in: layer one override,
-which swaps the repo indexer and watchers onto an image built for that hardware.
+Each machine sets what its repo indexer and watchers embed on, in this directory's `.env`:
 
-| Hardware | Override | Image | Needs |
-|---|---|---|---|
-| None | — | `:cpu` | — |
-| NVIDIA | `docker-compose.nvidia-gpu.yml` | `:gpu` | NVIDIA container runtime |
-| Intel iGPU | `docker-compose.intel-gpu.yml` | `:intel` | Docker Desktop on WSL2 |
+| `INDEXER_ACCEL` | Embeds through | Needs |
+|---|---|---|
+| `cpu` | ONNX Runtime's CPU provider | — |
+| `nvidia` | CUDA | NVIDIA container runtime |
+| `intel` | OpenVINO, on the iGPU | Docker Desktop on WSL2 |
 
-Set it once per machine in `.env`, so every plain `docker compose` command uses it
-(separate the files with `;` on Windows):
+It is required. Without it every `docker compose` command in this directory stops with an
+error, so a machine never ends up on hardware nobody chose.
 
-```bash
-COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia-gpu.yml
-```
+Each value names a file in `accel/` that sets the image, devices and limits. To support
+other hardware, add a file there and a build target of the same name in `indexer/Dockerfile`.
 
-`indexer/run.sh repos` detects the hardware itself: NVIDIA when `nvidia-smi` works, Intel
-when `/dev/dxg` exists, otherwise CPU. Override it with `INDEXER_ACCEL=cpu|nvidia|intel`,
-for example for an Intel iGPU from Git Bash, which can't see `/dev/dxg`.
-
-Inside the container, `index_repos.py` picks the ONNX Runtime provider: CUDA if present,
-OpenVINO if `OPENVINO_DEVICE` is set, otherwise CPU. On a Core Ultra 7 365, OpenVINO ran
-about 7x faster than the CPU on mixed-length jina chunks. The NPU can't be used because
-WSL2 doesn't expose it to containers (there's no `/dev/accel`).
+On a Core Ultra 7 365, `intel` ran about 7x faster than `cpu` on mixed-length jina chunks.
+The notes indexer uses the CPU image everywhere, which is fast enough for markdown.
 
 ### Cadence
 

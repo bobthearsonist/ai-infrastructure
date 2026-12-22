@@ -1,12 +1,11 @@
 # Qdrant indexers for Obsidian vaults and code repositories
-# Multi-stage: 'cpu' target for obsidian-indexer, 'gpu' target for repo-indexer
+# One build target per embedding backend; ../accel/<target>.yml selects it.
 #
-# Build targets:
-#   cpu   - python:3.12-slim + fastembed (small image, CPU embedding)
-#   gpu   - nvidia/cuda + fastembed-gpu (large image, GPU-accelerated embedding)
-#   intel - ubuntu + onnxruntime-openvino (Intel iGPU under WSL2)
+#   cpu    - python:3.12-slim + fastembed (also runs the notes indexer)
+#   nvidia - nvidia/cuda + fastembed-gpu
+#   intel  - ubuntu + onnxruntime-openvino (Intel iGPU under WSL2)
 
-# ---- CPU target (default) ----
+# ---- CPU target ----
 FROM python:3.12-slim AS cpu
 
 # git: the repo indexer and watcher list files with `git ls-files` so
@@ -25,11 +24,11 @@ COPY chunking.py .
 COPY filters.py .
 COPY watcher.py .
 
-# ---- GPU target ----
+# ---- NVIDIA target ----
 # CUDA 13 base to match onnxruntime-gpu 1.27 (ships libcudart.so.13). Host
 # driver 581.95 supports CUDA 13.0. Bumped from 12.6.3 after an unpinned
 # rebuild pulled the CUDA-13 onnxruntime onto the old CUDA-12 base.
-FROM nvidia/cuda:13.0.1-cudnn-runtime-ubuntu24.04 AS gpu
+FROM nvidia/cuda:13.0.1-cudnn-runtime-ubuntu24.04 AS nvidia
 
 # Install Python 3.12 (ships with Ubuntu 24.04)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -53,7 +52,7 @@ ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility
 # ---- Intel target ----
 # OpenVINO execution provider for Intel iGPUs under WSL2. The GPU is reached
 # through /dev/dxg plus the host's /usr/lib/wsl libraries, so the container
-# needs those mapped in (see docker-compose.intel-gpu.yml). The kobuk-team
+# needs those mapped in (see ../accel/intel.yml). The kobuk-team
 # PPA carries a compute runtime new enough for recent Intel graphics
 # (the Ubuntu archive build predates Xe3). The NPU is not exposed to WSL2.
 FROM ubuntu:24.04 AS intel
