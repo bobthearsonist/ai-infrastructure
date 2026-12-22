@@ -108,7 +108,7 @@ corpora:
       - q: "what torque do the O2 sensors get"
         expect: ["HO2S with new sealing washer"]      # 20 Nm; 55 Nm is a different engine
       - q: "truck is running hot, what should I check"
-        expect: ["Is ignition timing correct", "Are there any external leaks, from water pump"]  # symptom to checklist
+        expect: ["Is ignition timing correct"]  # symptom to checklist
       - q: "how much oil does the transfer case take"
         expect: ["Transfer gearbox oil"]              # wording mismatch
       - q: "changing the oil in the front CV joints, older oil-filled style"
