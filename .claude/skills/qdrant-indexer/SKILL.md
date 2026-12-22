@@ -32,11 +32,12 @@ its folder.
 | Collection | MCP server | Holds |
 |---|---|---|
 | `notes-work` | `qdrant-notes-work` | the `0 Work` vault folder |
-| `notes-personal` | `qdrant-notes-personal` | every other vault note; home machine only |
-| `code-work__jina` | `qdrant-code-work` | work repositories; empty on the home machine |
+| `notes-personal` | `qdrant-notes-personal` | every other vault note |
+| `code-work__jina` | `qdrant-code-work` | work repositories |
 | `code-public__jina` | `qdrant-code-public` | personal repositories |
 
-Check live names with `curl -s http://localhost:6333/collections`.
+`config/qdrant-mcp/README.md` says which corpora each machine has. Check live names
+with `curl -s http://localhost:6333/collections`.
 
 ## Run
 
@@ -48,12 +49,20 @@ REPOS_CONFIG=repos-public.yaml ./run.sh repos
 ```
 
 - `run.sh repos` indexes the **work** corpus unless `REPOS_CONFIG` says otherwise.
-- Runs are incremental, and the watchers do them on their own within about 15
-  minutes. Add `--dry-run` to preview.
-- After changing vault routing, run `./run.sh obsidian --force`. Unchanged notes
-  are skipped otherwise and stay in the old collection.
-- Use `--force` for nothing else without asking: a full code re-embed
-  can take hours on a CPU.
+  Always set it on a machine without a work corpus.
+- Never run a bare `docker compose up -d`: it also starts the watchers this machine
+  has no config for. Name the services.
+- Runs are incremental, and the watchers start them on their own: within a couple
+  of minutes for notes, about 15 for code. Add `--dry-run` to preview.
+- After changing vault routing, run `./run.sh obsidian`. It moves the affected notes
+  between collections; `--force` is not needed.
+- After adding a repository, run the indexer for it, then restart that corpus's
+  watcher, which reads its repository list only at startup. After changing
+  `servers.json`, restart `qdrant-mcp`.
+- Removing a repository from the config keeps its points. Delete them from the
+  collection by `metadata.repo`, with the user's OK.
+- Ask before using `--force`: it re-embeds everything, which can take hours for
+  code on a CPU.
 - `INDEXER_ACCEL=cpu|nvidia|intel` in `mcps/qdrant-mcp/.env` sets what a machine
   embeds on. It has no default; if compose reports it missing, ask the user which
   to use. The user edits that file: agents may not read it.
@@ -63,7 +72,7 @@ Restarting or recreating these containers affects every session: load
 
 ## Stale results
 
-Each watcher can freeze on its own while the others look healthy. Check
-`docker logs --tail 30 <watcher>` for the collection concerned. Repeated
-`lockfile present` with no `triggering reindex` means an orphaned lock; the README
-section on frozen lanes gives its path. `docker restart` does not clear it.
+Each watcher can freeze on its own while the others look healthy, so check the one
+behind the collection concerned. `lockfile present` in its log is normal while a run
+is in progress. Follow the README's section on frozen lanes to tell a stale lock from
+a live one before removing it.
