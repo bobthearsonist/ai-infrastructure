@@ -11,7 +11,7 @@ description: >-
 # Qdrant Indexer
 
 The code and its documentation are in the public ai-infrastructure repository,
-`mcps/qdrant-mcp/`. Read its `README.md` before changing setup, GPU overrides,
+`mcps/qdrant-mcp/`. Read its `README.md` before changing setup, embedding hardware,
 MCP servers or watchers. This skill covers only what is private to this deployment.
 
 ## Where to edit
@@ -52,10 +52,11 @@ REPOS_CONFIG=repos-public.yaml ./run.sh repos
   minutes. Add `--dry-run` to preview.
 - After changing vault routing, run `./run.sh obsidian --force`. Unchanged notes
   are skipped otherwise and stay in the old collection.
-- Use `--force` for nothing else without asking: on the CPU, a full code re-embed
-  is slow.
-- GPU use is per machine, through `COMPOSE_FILE` in that machine's `.env`, with
-  `docker-compose.nvidia-gpu.yml` or `docker-compose.intel-gpu.yml`.
+- Use `--force` for nothing else without asking: a full code re-embed
+  can take hours on a CPU.
+- `INDEXER_ACCEL=cpu|nvidia|intel` in `mcps/qdrant-mcp/.env` sets what a machine
+  embeds on. It has no default; if compose reports it missing, ask the user which
+  to use. The user edits that file: agents may not read it.
 
 Restarting or recreating these containers affects every session: load
 `resource-coordination` and claim `docker:qdrant-mcp` first.
