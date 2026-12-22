@@ -68,7 +68,7 @@ REPOS_CONFIG=repos-public.yaml ./run.sh repos
   to use. The user edits that file: agents may not read it.
 
 Restarting or recreating these containers affects every session: load
-`resource-coordination` and claim `docker:qdrant-mcp` first.
+`resource-coordination` and claim `qdrant-mcp:` first.
 
 ## Stale results
 
