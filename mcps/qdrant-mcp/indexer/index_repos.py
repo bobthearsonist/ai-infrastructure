@@ -448,7 +448,9 @@ class EmbeddingPipeline:
         self._embedder = TextEmbedding(
             model_name=self._model_name, providers=self._providers
         )
-        require_provider(self._embedder.model.model, self._providers)
+        session = self._embedder.model.model
+        require_provider(session, self._providers)
+        session.disable_fallback()  # nor switch to the CPU if a later call fails
 
         # AST/token-aware chunker, bounded by the model's REAL tokenizer. Pull
         # it from the embedder (FastEmbed loads it internally); use a copy with
@@ -926,6 +928,8 @@ def main():
     prev_state = load_state(state_file)
     if args.force:
         prev_state = mark_stale(prev_state)
+        if not args.dry_run:
+            save_state(prev_state, state_file)  # a run that dies early still re-embeds
     new_state = {}
     # What is on disk, so unchanged state is never rewritten. None forces the
     # first write when --force has changed the entries.
