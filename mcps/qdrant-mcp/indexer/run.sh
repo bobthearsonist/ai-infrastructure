@@ -25,15 +25,41 @@ esac
 # Disable MSYS path mangling for docker (must be AFTER yq calls)
 export MSYS_NO_PATHCONV=1
 
-SERVICE="${INDEXER/#obsidian/obsidian-indexer}"
-SERVICE="${SERVICE/#repos/repo-indexer}"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Build the full command - docker compose run replaces the default command
-# when args are given, so we must always include the script name
+# Prints which embedding hardware to use: nvidia, intel or cpu.
+# Set INDEXER_ACCEL where detection can't see the device, e.g. an Intel iGPU
+# from Git Bash: /dev/dxg only exists inside WSL2.
+detect_accel() {
+    if nvidia-smi -L >/dev/null 2>&1; then
+        echo nvidia
+    elif [[ -e /dev/dxg ]]; then
+        echo intel
+    else
+        echo cpu
+    fi
+}
+
+COMPOSE=(docker compose -f docker-compose.yml)
 case "$INDEXER" in
-    obsidian) CMD=(python index_obsidian.py --config /app/indexer.yaml) ;;
-    repos)    CMD=(python3 index_repos.py --config /app/repos.yaml) ;;
+    obsidian)
+        SERVICE=obsidian-indexer
+        CMD=(python index_obsidian.py --config /app/indexer.yaml)
+        ;;
+    repos)
+        SERVICE=repo-indexer
+        export REPOS_CONFIG="${REPOS_CONFIG:-repos-work.yaml}"
+        CMD=(python3 index_repos.py --config "/app/$REPOS_CONFIG")
+        ACCEL="${INDEXER_ACCEL:-$(detect_accel)}"
+        case "$ACCEL" in
+            nvidia|intel) COMPOSE+=(-f "docker-compose.$ACCEL-gpu.yml") ;;
+            cpu) ;;
+            *) echo "Unknown INDEXER_ACCEL: $ACCEL (use cpu, nvidia or intel)"; exit 1 ;;
+        esac
+        echo "Embedding on: $ACCEL"
+        ;;
 esac
 
-# Run from parent dir where the main docker-compose.yml lives
-docker compose -f ../docker-compose.yml --profile "$INDEXER" run --rm "$SERVICE" "${CMD[@]}" "$@"
+# docker compose run replaces the default command when args are given, so
+# always pass the full command.
+"${COMPOSE[@]}" --profile "$INDEXER" run --rm "$SERVICE" "${CMD[@]}" "$@"

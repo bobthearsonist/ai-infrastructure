@@ -3,13 +3,18 @@
 # Comment out repos to disable them.
 #
 # The `qdrant_collection` field controls which Qdrant collection
-# this config writes to. Keep it as `code-public` for the personal
-# corpus; use a separate repos-work.yaml + `code-work` for the
+# this config writes to. Keep it as `code-public__jina` for the personal
+# corpus; use a separate repos-work.yaml + `code-work__jina` for the
 # Work canonical repos.
 
 repos_base: /repos
 
-qdrant_collection: code-public
+qdrant_collection: code-public__jina
+
+embedding:
+  model: jinaai/jina-embeddings-v2-base-code
+  vector_size: 768
+  vector_name: fast-jina-embeddings-v2-base-code
 
 repos:
   # Personal repositories — github.com/bobthearsonist/*
@@ -47,7 +52,10 @@ skip_dirs:
   - .vs
   - .idea
   - .vscode
-  - packages
+  - .worktrees
+  - .history
+  - .external-cache
+  - memory-backups
   - TestResults
   - .history
 
@@ -60,6 +68,10 @@ skip_files:
   - Cargo.lock
   - .DS_Store
   - Thumbs.db
+  - .index_state.json
+  - .index_repos_state.json
+  - .index_repos_state_work.json
+  - .index_repos_state_public.json
 
 skip_extensions:
   - .png

@@ -74,7 +74,7 @@ package "qdrant-mcp container  :7020  (mcp-proxy)" <<mcp>> {
   rectangle "**qdrant-code-work**\n""/servers/qdrant-code-work/sse""" <<work>> as s_cw
   rectangle "**qdrant-code-public**\n""/servers/qdrant-code-public/sse""" <<public>> as s_cp
   rectangle "**qdrant-notes-work**\n""/servers/qdrant-notes-work/sse""" <<notes>> as s_nw
-  rectangle "**qdrant-personal**\n""/servers/qdrant-personal/sse""" <<empty>> as s_pe
+  rectangle "**qdrant-notes-personal**\n""/servers/qdrant-notes-personal/sse""" <<notes>> as s_pe
   s_cw -[hidden]right- s_cp
   s_cp -[hidden]right- s_nw
   s_nw -[hidden]right- s_pe
@@ -84,7 +84,7 @@ package "qdrant — vector DB  :6333 HTTP  ·  :6334 gRPC" <<db>> {
   database """code-work__jina""\njina-v2-base-code · 768d\n~191k pts" <<work>> as c_cw
   database """code-public__jina""\njina-v2-base-code · 768d\n~14.6k pts" <<public>> as c_cp
   database """notes-work""\nall-MiniLM-L6-v2 · 384d\n~5.1k pts" <<notes>> as c_nw
-  database """personal""\nall-MiniLM-L6-v2 · 384d\n**0 pts — no producer**" <<empty>> as c_pe
+  database """notes-personal""\nall-MiniLM-L6-v2 · 384d\nall other vault notes" <<notes>> as c_pe
   c_cw -[hidden]right- c_cp
   c_cp -[hidden]right- c_nw
   c_nw -[hidden]right- c_pe
@@ -99,19 +99,12 @@ mcpx --> s_pe : SSE
 s_cw --> c_cw
 s_cp --> c_cp
 s_nw --> c_nw
-s_pe -[#C62828,dashed]-> c_pe
-
-note bottom of c_pe
-  Wired end to end, but the collection
-  is empty — ""qdrant-find"" always
-  returns nothing. Open since 2026-06-09.
-end note
+s_pe --> c_pe
 
 legend bottom left
   <back:#BBDEFB>     </back>  work scope (Work repos / notes)
   <back:#C8E6C9>     </back>  public + personal repos
   <back:#FFE0B2>     </back>  Obsidian notes
-  <back:#FFCDD2>     </back>  wired but empty — returns nothing
   <size:10>All four named servers come from ONE ""servers.json"" — that is how mcp-proxy works,</size>
   <size:10>not four merged services. Recovery order: qdrant → qdrant-mcp → mcpx last (clears stale SSE).</size>
 endlegend
@@ -165,8 +158,8 @@ rectangle "<b>C:\\Repositories</b>\nmounted ""/repos"" (read-only)" <<src>> as s
 rectangle "<b>Obsidian vault</b>\nmounted ""/vault""" <<src>> as src_vault
 
 ' ── watchers ─────────────────────────────────────────────
-rectangle "<b>repo-watcher-work</b>\n""qdrant-mcp-indexer:gpu""\nyaml ""watcher-repos.yaml""\nlock ""/app/.watcher-repos.lock""" <<work>> as w_work
-rectangle "<b>repo-watcher-public</b>\n""qdrant-mcp-indexer:gpu""\nyaml ""watcher-repos-public.yaml""\nlock ""/app/.watcher-repos-public.lock""" <<public>> as w_pub
+rectangle "<b>repo-watcher-work</b>\n""qdrant-mcp-indexer:cpu""\nyaml ""watcher-repos.yaml""\nlock ""/app/.watcher-repos.lock""" <<work>> as w_work
+rectangle "<b>repo-watcher-public</b>\n""qdrant-mcp-indexer:cpu""\nyaml ""watcher-repos-public.yaml""\nlock ""/app/.watcher-repos-public.lock""" <<public>> as w_pub
 rectangle "<b>obsidian-watcher</b>\n""qdrant-mcp-indexer:cpu""\nyaml ""watcher-obsidian.yaml""\nlock ""/app/.watcher.lock""" <<notes>> as w_obs
 
 ' ── indexers ─────────────────────────────────────────────
@@ -175,15 +168,13 @@ rectangle "<b>index_repos.py</b>\n--config ""repos-public.yaml""\njina-v2-base-c
 rectangle "<b>index_obsidian.py</b>\n--config ""indexer.yaml""\nall-MiniLM-L6-v2 · 384d" <<notes>> as i_obs
 
 ' ── routing gate (the non-obvious part) ──────────────────
-rectangle "<b>routing rule</b>\nmatches only the “0 Work” vault folder\n""skip_unrouted: true""" <<notes>> as gate
+rectangle "<b>routing rules</b>\n“0 Work” → notes-work\nall other eligible notes → notes-personal" <<notes>> as gate
 
 ' ── collections ──────────────────────────────────────────
 database """code-work__jina""\n~191k pts" <<work>> as c_cw
 database """code-public__jina""\n~14.6k pts" <<public>> as c_cp
 database """notes-work""\n502 files · ~5.1k pts" <<notes>> as c_nw
-database """personal""\n<b>0 pts — orphan</b>" <<empty>> as c_pe
-
-rectangle "<b>692 vault files discarded</b>\nsilently, on every run\n<size:10>including this system's own design docs</size>" <<drop>> as dropped
+database """notes-personal""\nall other vault notes" <<notes>> as c_pe
 
 ' ── lane wiring (parallel, no crossings) ─────────────────
 src_repos --> w_work
@@ -198,10 +189,7 @@ i_work --> c_cw
 i_pub  --> c_cp
 i_obs  --> gate
 gate   --> c_nw : matches
-gate  -[#C62828,bold]-> dropped : no match
-
-' personal is an orphan: nothing writes to it. Non-directional link on purpose.
-dropped -[#C62828,dashed]- c_pe : was meant to catch these —\nrouting rule never written
+gate   --> c_pe : default
 
 ' ── layout anchors ───────────────────────────────────────
 src_repos -[hidden]right- src_vault
@@ -223,7 +211,6 @@ legend bottom left
   <back:#BBDEFB>     </back>  work scope (Work)
   <back:#C8E6C9>     </back>  public + personal repos
   <back:#FFE0B2>     </back>  Obsidian notes
-  <back:#FFCDD2>     </back>  data loss / orphaned collection
   <size:10>Cadence — repo watchers: poll 30s · debounce 300s · min interval 600s</size>
   <size:10>Cadence — obsidian-watcher: poll 2s · debounce 30s · min interval 60s</size>
 endlegend
@@ -257,18 +244,14 @@ Standalone Debian-based container (`python:3.12-slim`) running `mcp-proxy` + `mc
 > `servers.json`, each on its own SSE path. Four collections served by one container is
 > how mcp-proxy is designed to work — it is not four services that were merged.
 
-#### Collections (verified live 2026-08-18)
+#### Collections
 
 | Named server | Collection | Content | Embedding model | Dims | Points |
 |---|---|---|---|---|---|
 | `qdrant-code-work` | `code-work__jina` | Work canonical repos | `jina-embeddings-v2-base-code` | 768 | ~191k |
 | `qdrant-code-public` | `code-public__jina` | bobthearsonist personal repos | `jina-embeddings-v2-base-code` | 768 | ~14.6k |
-| `qdrant-notes-work` | `notes-work` | Obsidian vault, **only** `0 Work` | `all-MiniLM-L6-v2` | 384 | ~5.1k |
-| `qdrant-personal` | `personal` | — | `all-MiniLM-L6-v2` | 384 | **0 — empty** |
-
-The `personal` collection is wired end to end (server entry, SSE endpoint, MCP tools) but
-**no routing rule feeds it**, so `qdrant-find` against it always returns nothing. Open
-decision since 2026-06-09 — see [The unrouted-vault gap](#the-unrouted-vault-gap).
+| `qdrant-notes-work` | `notes-work` | Obsidian vault, **only** `0 Work` | `all-MiniLM-L6-v2` | 384 | machine-specific |
+| `qdrant-notes-personal` | `notes-personal` | Remaining eligible Obsidian vault notes on home machines | `all-MiniLM-L6-v2` | 384 | machine-specific |
 
 > **Removed 2026-08-18:** the bare `code-work` and `code-public` collections (MiniLM 384d,
 > ~757k points, 1.9 GB) were deleted after the migration to the Jina code model left them
@@ -366,39 +349,25 @@ exits non-zero without deleting anything or writing state. If a run would delete
 than half of the indexed files and at least 50, it skips every deletion and keeps their
 state entries; pass `--allow-mass-delete` to apply them.
 
-#### The unrouted-vault gap
+#### Vault scope routing
 
-**Known gap, not a bug — but it loses data silently.** The live `indexer.yaml` on this
-machine routes exactly one folder:
+The home-machine configuration indexes both work and personal notes while preserving
+separate search scopes:
 
 ```yaml
 collections:
   - notes-work
+  - notes-personal
 routing:
   notes-work:
     - "0 Work"
-skip_unrouted: true
+skip_unrouted: false
+default_collection: notes-personal
 ```
 
-Everything outside `"0 Work"` matches no rule, and `skip_unrouted: true` drops it
-without logging a warning. Measured against the live vault on 2026-08-18, applying the
-configured `skip_dirs`:
-
-| | Files |
-|---|---|
-| Routed into `notes-work` | 502 |
-| **Silently discarded, every run** | **692** |
-| Total `.md` in vault | 1194 |
-
-More than half the vault is invisible to semantic search — including the folder holding
-this system's own design documents. So an agent asking "how does the qdrant stack work?"
-cannot find the notes that answer it.
-
-The `personal` collection was created to catch this content. **A routing rule for it was
-never written**, which is why it sits at 0 points. Closing the gap means either adding a
-routing rule that maps the remaining folders to `personal`, or setting
-`skip_unrouted: false` with a `default_collection`. Open decision since 2026-06-09 —
-it is a deliberate scope choice on a work machine, not an oversight to silently "fix".
+`0 Work` routes to `notes-work`; every other markdown file not excluded by
+`skip_dirs` routes to `notes-personal`. Work-only machines should keep
+`skip_unrouted: true`, omit `notes-personal`, and index only the explicit work route.
 
 #### First-Time Setup
 
@@ -428,7 +397,8 @@ not per client.
 The direct-to-7020 configurations below are retained for the bypass case only — debugging
 qdrant-mcp in isolation, or a client that cannot reach the gateway. Each named server has
 its own endpoint at `http://localhost:7020/servers/{name}/sse`; substitute a real server
-name (`qdrant-code-work`, `qdrant-code-public`, `qdrant-notes-work`, `qdrant-personal`).
+name (`qdrant-code-work`, `qdrant-code-public`, `qdrant-notes-work`,
+`qdrant-notes-personal`).
 
 ### VS Code / GitHub Copilot (`mcp.json`) — direct, bypass only
 
@@ -530,12 +500,11 @@ an agent actually calls today:
 mcp__mcpx__qdrant-code-work__qdrant-find      mcp__mcpx__qdrant-code-work__qdrant-store
 mcp__mcpx__qdrant-code-public__qdrant-find    mcp__mcpx__qdrant-code-public__qdrant-store
 mcp__mcpx__qdrant-notes-work__qdrant-find     mcp__mcpx__qdrant-notes-work__qdrant-store
-mcp__mcpx__qdrant-personal__qdrant-find       mcp__mcpx__qdrant-personal__qdrant-store
+mcp__mcpx__qdrant-notes-personal__qdrant-find mcp__mcpx__qdrant-notes-personal__qdrant-store
 ```
 
-`mcp__mcpx__qdrant-personal__qdrant-find` is callable but always returns nothing — the
-collection is empty. On a direct (non-gateway) connection the `mcpx` segment is absent
-and the shape is client-specific, e.g. `qdrant-code-work_qdrant-find` in Copilot.
+On a direct (non-gateway) connection the `mcpx` segment is absent and the shape is
+client-specific, e.g. `qdrant-code-work_qdrant-find` in Copilot.
 
 ## Current State
 
@@ -639,18 +608,21 @@ Code-aware chunking splits by language-specific boundaries:
 ### Usage
 
 ```bash
-cd indexer
-source .venv/bin/activate
-
 # Incremental index (skips unchanged files)
-python index_repos.py
+bash indexer/run.sh repos
 
 # Full re-index
-python index_repos.py --force
+bash indexer/run.sh repos --force
 
 # Preview without writing
-python index_repos.py --dry-run
+bash indexer/run.sh repos --dry-run
+
+# Index the public corpus instead of the work one
+REPOS_CONFIG=repos-public.yaml bash indexer/run.sh repos
 ```
+
+`run.sh` embeds on the CPU unless it detects a GPU; see [CPU and GPU](#cpu-and-gpu). A
+one-shot run shares its corpus's state with the watcher, so it is incremental too.
 
 ### How It Works
 
@@ -701,36 +673,62 @@ Exposes the same `qdrant-find` and `qdrant-store` operations as other collection
 
 ## Watcher Sidecars (auto-reindex)
 
-Long-running sidecar containers that watch filesystem mounts and trigger the indexer subprocess on changes. One sidecar per indexer scope. All three run an `qdrant-mcp-indexer` image (`:cpu` for notes, `:gpu` for code) — the differences are the mounted config and the mount being watched, not the command.
+Long-running sidecar containers watch filesystem mounts and trigger the indexer
+subprocess on changes, one sidecar per corpus. They are **independent containers**:
+nothing coordinates them, so one can fail while the others keep working. Start only the
+ones a machine has a corpus for, e.g. `docker compose up -d obsidian-watcher repo-watcher-public`.
 
-### What's running (verified 2026-08-18)
-
-All three are **independent containers**. Nothing coordinates them; one can fail while the
-others keep working.
-
-| Sidecar | Image | Watches | Watcher config | Triggers | Collection |
-|---|---|---|---|---|---|
-| `repo-watcher-work` | `:gpu` | `/repos` | `watcher-repos.yaml` | `index_repos.py --config /app/repos-work.yaml` | `code-work__jina` |
-| `repo-watcher-public` | `:gpu` | `/repos` | `watcher-repos-public.yaml` | `index_repos.py --config /app/repos-public.yaml` | `code-public__jina` |
-| `obsidian-watcher` | `:cpu` | `/vault` | `watcher-obsidian.yaml` | `index_obsidian.py --config /app/indexer.yaml` | `notes-work` |
+| Sidecar | Watches | Watcher config | Triggers | Collection |
+|---|---|---|---|---|
+| `repo-watcher-work` | `/repos` | `watcher-repos.yaml` | `index_repos.py --config /app/repos-work.yaml` | `code-work__jina` |
+| `repo-watcher-public` | `/repos` | `watcher-repos-public.yaml` | `index_repos.py --config /app/repos-public.yaml` | `code-public__jina` |
+| `obsidian-watcher` | `/vault` | `watcher-obsidian.yaml` | `index_obsidian.py --config /app/indexer.yaml` | `notes-work`, `notes-personal` |
 
 The two repo watchers are the **same image watching the same mount**. What separates them
-is which yaml is bind-mounted onto `/app/watcher.yaml` (there is no `REPOS_CONFIG` env var).
+is which yaml is bind-mounted onto `/app/watcher.yaml`.
 
-### Machines without an NVIDIA GPU (Intel iGPU)
+The watcher and the indexer both ignore file symlinks in repositories, so targets outside
+the repo, such as mutable client configuration, cannot enter the code corpus.
 
-On Intel laptops (e.g. Core Ultra) under Docker Desktop/WSL2, layer the Intel override so the
-repo watchers embed on the iGPU through ONNX Runtime's OpenVINO provider:
+### Private configs
 
-```powershell
-docker compose -f docker-compose.yml -f docker-compose.intel-gpu.yml up -d --build
+The real `indexer.yaml`, `repos-*.yaml` and `watcher-*.yaml` name private folders and
+repositories, so git ignores them here. To keep them versioned in a private repository,
+point these at that folder in this directory's `.env`:
+
+```bash
+QDRANT_CONFIG_DIR=/path/to/private-repo/config/qdrant-mcp
+QDRANT_MCP_CONFIG=/path/to/private-repo/config/qdrant-mcp/servers.json
 ```
 
-It builds the `:intel` image target, maps `/dev/dxg` and `/usr/lib/wsl` into the containers,
-and sets `OPENVINO_DEVICE=GPU`. `index_repos.py` only selects OpenVINO when that variable is
-set, and falls back to CPU otherwise. On a Core Ultra 7 365 it ran about 7x faster than the CPU
-provider on mixed-length jina chunks. The NPU can't be used here because WSL2 doesn't expose it
-to containers (there's no `/dev/accel`).
+They default to `./indexer` and `./servers.json`. Copy each `*.example` to start.
+
+### CPU and GPU
+
+Everything runs on the CPU by default, on any host. A GPU is opt-in: layer one override,
+which swaps the repo indexer and watchers onto an image built for that hardware.
+
+| Hardware | Override | Image | Needs |
+|---|---|---|---|
+| None | — | `:cpu` | — |
+| NVIDIA | `docker-compose.nvidia-gpu.yml` | `:gpu` | NVIDIA container runtime |
+| Intel iGPU | `docker-compose.intel-gpu.yml` | `:intel` | Docker Desktop on WSL2 |
+
+Set it once per machine in `.env`, so every plain `docker compose` command uses it
+(separate the files with `;` on Windows):
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.nvidia-gpu.yml
+```
+
+`indexer/run.sh repos` detects the hardware itself: NVIDIA when `nvidia-smi` works, Intel
+when `/dev/dxg` exists, otherwise CPU. Override it with `INDEXER_ACCEL=cpu|nvidia|intel`,
+for example for an Intel iGPU from Git Bash, which can't see `/dev/dxg`.
+
+Inside the container, `index_repos.py` picks the ONNX Runtime provider: CUDA if present,
+OpenVINO if `OPENVINO_DEVICE` is set, otherwise CPU. On a Core Ultra 7 365, OpenVINO ran
+about 7x faster than the CPU on mixed-length jina chunks. The NPU can't be used because
+WSL2 doesn't expose it to containers (there's no `/dev/accel`).
 
 ### Cadence
 
@@ -782,7 +780,7 @@ The watcher uses `watchdog.observers.polling.PollingObserver`, not native inotif
 ### Adding a watcher for a new scope
 
 1. Add a `<name>-watcher` service to `docker-compose.yml` mounting the source path + a yaml config
-2. Copy `watcher-obsidian.yaml.example` (CPU/notes) or `watcher-repos.yaml.example` (GPU/code) as the starting schema
+2. Copy `watcher-obsidian.yaml.example` (notes) or `watcher-repos.yaml.example` (code) as the starting schema
 3. Point `indexer_cmd` at the corresponding indexer + config
 4. `docker compose up -d --build <name>-watcher`
 
@@ -791,8 +789,7 @@ The watcher uses `watchdog.observers.polling.PollingObserver`, not native inotif
 - [x] ~~Automate re-indexing via launchd/cron schedule~~ — done via watcher sidecars (see above)
 - [x] ~~Evaluate upgrading to a larger embedding model~~ — code collections migrated to
       `jina-embeddings-v2-base-code` (768d); the superseded 384d collections were deleted 2026-08-18
-- [ ] **Decide what feeds `personal`** — 692 vault files are discarded on every run and the
-      collection is empty. See [The unrouted-vault gap](#the-unrouted-vault-gap)
+- [x] Route vault notes outside the work folder into `notes-personal` on home machines
 - [ ] Evaluate a larger model for **notes** too — `notes-work` is still 384d MiniLM
 - [ ] Per-watcher staleness alert — a frozen lane is currently silent (see the lockfile note above)
 - [ ] Add AI skills + memory indexing
@@ -802,5 +799,3 @@ The watcher uses `watchdog.observers.polling.PollingObserver`, not native inotif
 ## Related tools
 
 - **[graphify](https://github.com/safishamsi/graphify)** — complementary to qdrant code collections. Where qdrant code collections answer "find code semantically similar to X," graphify builds a structural call/dependency graph that answers "where is X called from / what's the path between A and B." Lives as a host-side CLI + MCP, separate from this Compose stack. Setup guide (dual-mode workspace + per-repo deployment, auto-rebuild via git hooks): [Graphify workspace tooling (ai repo)](https://github.com/bobthearsonist/ai/blob/main/scripts/graphify/README.md). Use both: qdrant for semantic recall, graphify for structural navigation.
-
-

@@ -1,5 +1,10 @@
 name: qdrant-mcp
 
+# Indexers run on the CPU by default. For a GPU, layer one override on this file:
+# docker-compose.nvidia-gpu.yml or docker-compose.intel-gpu.yml (see README).
+# QDRANT_CONFIG_DIR is the folder holding this machine's indexer and watcher
+# configs; it defaults to ./indexer.
+
 services:
   # Qdrant Vector Database
   qdrant:
@@ -76,7 +81,7 @@ services:
       - INDEXER_STATE_DIR=/state
     volumes:
       - ${VAULT_PATH:-/nonexistent}:/vault:ro
-      - ./indexer/indexer.yaml:/app/indexer.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/indexer.yaml:/app/indexer.yaml:ro
       - indexer-state:/state
     depends_on:
       qdrant:
@@ -104,8 +109,8 @@ services:
     command: ["python", "watcher.py", "--config", "/app/watcher.yaml"]
     volumes:
       - ${VAULT_PATH:-/nonexistent}:/vault:ro
-      - ./indexer/indexer.yaml:/app/indexer.yaml:ro
-      - ./indexer/watcher-obsidian.yaml:/app/watcher.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/indexer.yaml:/app/indexer.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/watcher-obsidian.yaml:/app/watcher.yaml:ro
       - indexer-state:/state
       - fastembed-cache:/root/.cache/fastembed
     environment:
@@ -119,25 +124,26 @@ services:
       - ai-infrastructure
 
   # Repository code watcher — WORK (Work canonical repos -> code-work)
-  # Long-running sidecar, GPU-accelerated. Polls /repos for code/config/doc
+  # Long-running sidecar. Polls /repos for code/config/doc
   # changes, debounces, invokes index_repos.py against repos-work.yaml.
   # PollingObserver is required because Docker Desktop on Windows + WSL2
   # does not propagate inotify across the bind-mount boundary.
   repo-watcher-work:
     build:
       context: ./indexer
-      target: gpu
-    image: qdrant-mcp-indexer:gpu
+      target: cpu
+    image: qdrant-mcp-indexer:cpu
     container_name: repo-watcher-work
     restart: unless-stopped
     # 4g (not 2g): the one-time cold build re-embeds all ~670k chunks and
     # pegs ~2g+. Steady-state incremental runs sit far lower; this is
     # headroom for the initial full reconcile so it doesn't OOM.
     mem_limit: 4g
+    # Keeps CPU indexing bursts from saturating the host and the Docker VM.
+    cpus: 4
     command: ["python3", "watcher.py", "--config", "/app/watcher.yaml"]
     environment:
       - QDRANT_URL=http://qdrant:6333
-      - NVIDIA_VISIBLE_DEVICES=all
       - PYTHONUNBUFFERED=1
       - FASTEMBED_CACHE_PATH=/root/.cache/fastembed
       - INDEXER_STATE_DIR=/state
@@ -147,17 +153,10 @@ services:
       # derives its state filename from the config stem, so repos-work.yaml
       # -> /state/.index_repos_state_work.json. Renaming to repos.yaml would
       # switch it to .index_repos_state.json, an empty state -> a full rebuild.
-      - ./indexer/repos-work.yaml:/app/repos-work.yaml:ro
-      - ./indexer/watcher-repos.yaml:/app/watcher.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/repos-work.yaml:/app/repos-work.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/watcher-repos.yaml:/app/watcher.yaml:ro
       - indexer-state:/state
       - fastembed-cache:/root/.cache/fastembed
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     depends_on:
       qdrant:
         condition: service_healthy
@@ -170,16 +169,17 @@ services:
   repo-watcher-public:
     build:
       context: ./indexer
-      target: gpu
-    image: qdrant-mcp-indexer:gpu
+      target: cpu
+    image: qdrant-mcp-indexer:cpu
     container_name: repo-watcher-public
     restart: unless-stopped
     # 4g for the one-time cold build (see repo-watcher-work note).
     mem_limit: 4g
+    # Keeps CPU indexing bursts from saturating the host and the Docker VM.
+    cpus: 4
     command: ["python3", "watcher.py", "--config", "/app/watcher.yaml"]
     environment:
       - QDRANT_URL=http://qdrant:6333
-      - NVIDIA_VISIBLE_DEVICES=all
       - PYTHONUNBUFFERED=1
       - FASTEMBED_CACHE_PATH=/root/.cache/fastembed
       - INDEXER_STATE_DIR=/state
@@ -187,47 +187,40 @@ services:
       - ${REPOS_BASE:-/nonexistent}:/repos:ro
       # Real name so state persists as .index_repos_state_public.json
       # (see repo-watcher-work note).
-      - ./indexer/repos-public.yaml:/app/repos-public.yaml:ro
-      - ./indexer/watcher-repos-public.yaml:/app/watcher.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/repos-public.yaml:/app/repos-public.yaml:ro
+      - ${QDRANT_CONFIG_DIR:-./indexer}/watcher-repos-public.yaml:/app/watcher.yaml:ro
       - indexer-state:/state
       - fastembed-cache:/root/.cache/fastembed
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
     depends_on:
       qdrant:
         condition: service_healthy
     networks:
       - ai-infrastructure
 
-  # One-shot repository indexer (GPU-accelerated embedding).
+  # One-shot repository indexer.
   # Mounts the work repos config by default; override REPOS_CONFIG to
   # point at repos-public.yaml for an on-demand public reindex.
   # Usage: `docker compose --profile repos run repo-indexer`
   repo-indexer:
     build:
       context: ./indexer
-      target: gpu
+      target: cpu
+    image: qdrant-mcp-indexer:cpu
     container_name: repo-indexer
     mem_limit: 3g
-    command: ["python3", "index_repos.py", "--config", "/app/repos.yaml"]
+    cpus: 4
+    command: ["python3", "index_repos.py", "--config", "/app/${REPOS_CONFIG:-repos-work.yaml}"]
     environment:
       - QDRANT_URL=http://qdrant:6333
-      - NVIDIA_VISIBLE_DEVICES=all
+      - PYTHONUNBUFFERED=1
+      - FASTEMBED_CACHE_PATH=/root/.cache/fastembed
+      - INDEXER_STATE_DIR=/state
     volumes:
       - ${REPOS_BASE:-/nonexistent}:/repos:ro
-      - ./indexer/${REPOS_CONFIG:-repos-work.yaml}:/app/repos.yaml:ro
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]
+      # Real name, so a one-shot run shares its corpus's state with the watcher.
+      - ${QDRANT_CONFIG_DIR:-./indexer}/${REPOS_CONFIG:-repos-work.yaml}:/app/${REPOS_CONFIG:-repos-work.yaml}:ro
+      - indexer-state:/state
+      - fastembed-cache:/root/.cache/fastembed
     depends_on:
       qdrant:
         condition: service_healthy

@@ -13,7 +13,6 @@ x-intel-gpu: &intel-gpu
     context: ./indexer
     target: intel
   image: qdrant-mcp-indexer:intel
-  deploy: !reset {}
   devices:
     - /dev/dxg:/dev/dxg
   environment:
