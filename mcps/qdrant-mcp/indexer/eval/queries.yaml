@@ -94,21 +94,32 @@ corpora:
         collection: workshop__minilm
         model: sentence-transformers/all-MiniLM-L6-v2
         vector_name: fast-all-minilm-l6-v2
+      - label: bge
+        collection: workshop__bge
+        model: BAAI/bge-small-en-v1.5
+        vector_name: fast-bge-small-en-v1.5
       - label: nomic
         collection: workshop__nomic
         model: nomic-ai/nomic-embed-text-v1.5
         vector_name: fast-nomic-embed-text-v1.5
     queries:
       - q: "how do I replace the RPM sensor on a GEMS V8"
-        expect: ["securing sensor/shield to engine"]  # wording mismatch
+        expect:                                       # wording mismatch
+          - "securing sensor/shield to engine"
+          - "securing crankshaft position sensor to gearbox adaptor plate"
+          - "### Crankshaft position (CKP), X250"
       - q: "engine stalls when hot and there is no RPM signal while cranking"
         expect: ["GEMS sensor test and troubleshooting"]  # build note
       - q: "crank sensor wiring diagram for the NAS V8"
         expect: ["Crankshaft Posi-"]                  # text split by the diagram
       - q: "what torque do the O2 sensors get"
-        expect: ["HO2S with new sealing washer"]      # 20 Nm; 55 Nm is a different engine
+        expect:                                       # 20 Nm; 55 Nm is a different engine
+          - "HO2S with new sealing washer"
+          - "Torque 20 Nm (15 lb-ft)"
       - q: "truck is running hot, what should I check"
-        expect: ["Is ignition timing correct"]  # symptom to checklist
+        expect:                                       # symptom to V8 checklist
+          - "Is ignition timing correct"
+          - "Are fan blades fitted correct way round, concave"
       - q: "how much oil does the transfer case take"
         expect: ["Transfer gearbox oil"]              # wording mismatch
       - q: "changing the oil in the front CV joints, older oil-filled style"
@@ -123,3 +134,16 @@ corpora:
         expect: ["ERR2429"]                           # exact part number
       - q: "what is UBP101030"
         expect: ["UBP101030"]                         # exact part number
+      # The same needs in factory terms, as an agent would phrase them.
+      - q: "crankshaft position sensor removal and refit SFI V8"
+        expect:
+          - "securing sensor/shield to engine"
+          - "securing crankshaft position sensor to gearbox adaptor plate"
+      - q: "engine overheating diagnosis V8"
+        expect:
+          - "Is ignition timing correct"
+          - "Are fan blades fitted correct way round, concave"
+      - q: "transfer gearbox oil capacity litres"
+        expect: ["Transfer gearbox oil ... 2,30"]
+      - q: "cylinder head bolts torque stage 1 stage 2 4.0 V8"
+        expect: ["Cylinder head bolts: +*/***"]
