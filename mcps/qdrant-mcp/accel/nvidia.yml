@@ -1,0 +1,16 @@
+# Embeds through ONNX Runtime's CUDA provider. Needs the NVIDIA container runtime.
+services:
+  indexer:
+    build:
+      context: ../indexer
+      target: nvidia
+    image: qdrant-mcp-indexer:nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

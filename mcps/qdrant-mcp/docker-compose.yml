@@ -1,7 +1,7 @@
 name: qdrant-mcp
 
-# Indexers run on the CPU by default. For a GPU, layer one override on this file:
-# docker-compose.nvidia-gpu.yml or docker-compose.intel-gpu.yml (see README).
+# INDEXER_ACCEL (cpu, nvidia or intel) is required: it picks the accel/ file that
+# sets the image and devices of the repo indexer and watchers (see README).
 # QDRANT_CONFIG_DIR is the folder holding this machine's indexer and watcher
 # configs; it defaults to ./indexer.
 
@@ -129,18 +129,15 @@ services:
   # PollingObserver is required because Docker Desktop on Windows + WSL2
   # does not propagate inotify across the bind-mount boundary.
   repo-watcher-work:
-    build:
-      context: ./indexer
-      target: cpu
-    image: qdrant-mcp-indexer:cpu
+    extends:
+      file: accel/${INDEXER_ACCEL:?set it to cpu, nvidia or intel}.yml
+      service: indexer
     container_name: repo-watcher-work
     restart: unless-stopped
     # 4g (not 2g): the one-time cold build re-embeds all ~670k chunks and
     # pegs ~2g+. Steady-state incremental runs sit far lower; this is
     # headroom for the initial full reconcile so it doesn't OOM.
     mem_limit: 4g
-    # Keeps CPU indexing bursts from saturating the host and the Docker VM.
-    cpus: 4
     command: ["python3", "watcher.py", "--config", "/app/watcher.yaml"]
     environment:
       - QDRANT_URL=http://qdrant:6333
@@ -167,16 +164,13 @@ services:
   # Same image as repo-watcher-work but mounts repos-public.yaml and uses
   # a distinct lockfile path so the two watchers can run side-by-side.
   repo-watcher-public:
-    build:
-      context: ./indexer
-      target: cpu
-    image: qdrant-mcp-indexer:cpu
+    extends:
+      file: accel/${INDEXER_ACCEL:?set it to cpu, nvidia or intel}.yml
+      service: indexer
     container_name: repo-watcher-public
     restart: unless-stopped
     # 4g for the one-time cold build (see repo-watcher-work note).
     mem_limit: 4g
-    # Keeps CPU indexing bursts from saturating the host and the Docker VM.
-    cpus: 4
     command: ["python3", "watcher.py", "--config", "/app/watcher.yaml"]
     environment:
       - QDRANT_URL=http://qdrant:6333
@@ -202,13 +196,11 @@ services:
   # point at repos-public.yaml for an on-demand public reindex.
   # Usage: `docker compose --profile repos run repo-indexer`
   repo-indexer:
-    build:
-      context: ./indexer
-      target: cpu
-    image: qdrant-mcp-indexer:cpu
+    extends:
+      file: accel/${INDEXER_ACCEL:?set it to cpu, nvidia or intel}.yml
+      service: indexer
     container_name: repo-indexer
     mem_limit: 3g
-    cpus: 4
     command: ["python3", "index_repos.py", "--config", "/app/${REPOS_CONFIG:-repos-work.yaml}"]
     environment:
       - QDRANT_URL=http://qdrant:6333

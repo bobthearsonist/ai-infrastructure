@@ -1,0 +1,9 @@
+# Embeds through ONNX Runtime's CPU provider.
+services:
+  indexer:
+    build:
+      context: ../indexer
+      target: cpu
+    image: qdrant-mcp-indexer:cpu
+    # Keeps indexing bursts from saturating the host and the Docker VM.
+    cpus: 4

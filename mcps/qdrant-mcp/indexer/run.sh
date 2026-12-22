@@ -27,20 +27,6 @@ export MSYS_NO_PATHCONV=1
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-# Prints which embedding hardware to use: nvidia, intel or cpu.
-# Set INDEXER_ACCEL where detection can't see the device, e.g. an Intel iGPU
-# from Git Bash: /dev/dxg only exists inside WSL2.
-detect_accel() {
-    if nvidia-smi -L >/dev/null 2>&1; then
-        echo nvidia
-    elif [[ -e /dev/dxg ]]; then
-        echo intel
-    else
-        echo cpu
-    fi
-}
-
-COMPOSE=(docker compose -f docker-compose.yml)
 case "$INDEXER" in
     obsidian)
         SERVICE=obsidian-indexer
@@ -50,16 +36,9 @@ case "$INDEXER" in
         SERVICE=repo-indexer
         export REPOS_CONFIG="${REPOS_CONFIG:-repos-work.yaml}"
         CMD=(python3 index_repos.py --config "/app/$REPOS_CONFIG")
-        ACCEL="${INDEXER_ACCEL:-$(detect_accel)}"
-        case "$ACCEL" in
-            nvidia|intel) COMPOSE+=(-f "docker-compose.$ACCEL-gpu.yml") ;;
-            cpu) ;;
-            *) echo "Unknown INDEXER_ACCEL: $ACCEL (use cpu, nvidia or intel)"; exit 1 ;;
-        esac
-        echo "Embedding on: $ACCEL"
         ;;
 esac
 
 # docker compose run replaces the default command when args are given, so
 # always pass the full command.
-"${COMPOSE[@]}" --profile "$INDEXER" run --rm "$SERVICE" "${CMD[@]}" "$@"
+docker compose --profile "$INDEXER" run --rm "$SERVICE" "${CMD[@]}" "$@"
