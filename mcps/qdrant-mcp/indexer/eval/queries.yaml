@@ -81,3 +81,45 @@ corpora:
         expect: ["focus-visible"]                     # easy
       - q: "resizable grid columns with dynamic width management"
         expect: ["Resizable"]                         # deep-in-big-file
+
+  # Vehicle workshop manuals and build notes (1996 Discovery 1, GEMS 4.0 V8,
+  # ZF 4HP22). Dormant until both collections exist. Queries use everyday
+  # wording ("RPM sensor", "transfer case") where the manuals use factory terms
+  # ("crankshaft position sensor", "transfer gearbox"); keep that mismatch, it
+  # is what separates the models. The manuals cover several engines, so expect
+  # phrases that occur only on the V8 pages: a diesel page is a wrong answer.
+  workshop:
+    targets:
+      - label: minilm
+        collection: workshop__minilm
+        model: sentence-transformers/all-MiniLM-L6-v2
+        vector_name: fast-all-minilm-l6-v2
+      - label: nomic
+        collection: workshop__nomic
+        model: nomic-ai/nomic-embed-text-v1.5
+        vector_name: fast-nomic-embed-text-v1.5
+    queries:
+      - q: "how do I replace the RPM sensor on a GEMS V8"
+        expect: ["securing sensor/shield to engine"]  # wording mismatch
+      - q: "engine stalls when hot and there is no RPM signal while cranking"
+        expect: ["GEMS sensor test and troubleshooting"]  # build note
+      - q: "crank sensor wiring diagram for the NAS V8"
+        expect: ["Crankshaft Posi-"]                  # text split by the diagram
+      - q: "what torque do the O2 sensors get"
+        expect: ["HO2S with new sealing washer"]      # 20 Nm; 55 Nm is a different engine
+      - q: "truck is running hot, what should I check"
+        expect: ["Is ignition timing correct", "Are there any external leaks, from water pump"]  # symptom to checklist
+      - q: "how much oil does the transfer case take"
+        expect: ["Transfer gearbox oil"]              # wording mismatch
+      - q: "changing the oil in the front CV joints, older oil-filled style"
+        expect: ["RENEW SWIVEL PIN HOUSING OIL"]      # wording mismatch
+      - q: "head bolt torque for the 4.0 V8"
+        expect: ["Cylinder head bolts: +*/***"]       # spec table
+      - q: "how to do a stall test on the 4HP22"
+        expect: ["Stall Test Procedure"]              # easy
+      - q: "removing the rear AC blower"
+        expect: ["82.26.02"]                          # procedure
+      - q: "part number for the thermostat housing gasket"
+        expect: ["ERR2429"]                           # exact part number
+      - q: "what is UBP101030"
+        expect: ["UBP101030"]                         # exact part number
