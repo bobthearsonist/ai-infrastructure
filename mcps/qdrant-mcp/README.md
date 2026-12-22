@@ -291,6 +291,25 @@ docker compose up -d --build
 docker compose up -d --build && docker compose restart
 ```
 
+### Workshop manual indexer
+
+Location: `indexer/index_manuals.py`
+
+Indexes PDF manuals and markdown notes about one vehicle, listed in `manuals.yaml` (copy
+`manuals.yaml.example`). It reads two-column pages a column at a time, splits at the
+manual's headings, and stores the page number and engine variant with each chunk. A
+scanned PDF without a text layer yields no chunks; run OCR on it first.
+
+Each run rebuilds the collections listed under `targets` from scratch, all from the same
+chunks, so models can be compared with the `workshop` corpus in `eval/queries.yaml`:
+
+```bash
+export MANUALS_PATH=... NOTES_PATH=... QDRANT_URL=http://127.0.0.1:6333
+python index_manuals.py --config manuals.yaml --dry-run    # extract only
+python index_manuals.py --config manuals.yaml --recreate   # drop and rebuild
+python eval/eval_retrieval.py --queries eval/queries.yaml --corpus workshop
+```
+
 ### Indexer
 
 Python script that walks the Obsidian vault, chunks markdown files, generates embeddings, and upserts to Qdrant.

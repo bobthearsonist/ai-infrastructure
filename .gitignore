@@ -57,6 +57,7 @@ mcps/mcpx/mcp.*.json
 # Qdrant MCP configs (machine-specific)
 mcps/qdrant-mcp/servers.json
 mcps/qdrant-mcp/indexer/indexer.yaml
+mcps/qdrant-mcp/indexer/manuals.yaml
 mcps/qdrant-mcp/indexer/repos.yaml
 mcps/qdrant-mcp/indexer/repos-work.yaml
 mcps/qdrant-mcp/indexer/repos-public.yaml

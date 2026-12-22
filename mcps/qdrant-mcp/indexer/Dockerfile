@@ -11,7 +11,8 @@ FROM python:3.12-slim AS cpu
 
 # git: the repo indexer and watcher list files with `git ls-files` so
 # gitignored paths are never indexed (falls back to a plain walk without it).
-RUN apt-get update && apt-get install -y --no-install-recommends git \
+# poppler-utils: index_manuals.py reads PDFs with pdftotext.
+RUN apt-get update && apt-get install -y --no-install-recommends git poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
@@ -20,6 +21,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY index_obsidian.py .
+COPY index_manuals.py .
 COPY index_repos.py .
 COPY chunking.py .
 COPY filters.py .
