@@ -463,7 +463,7 @@ Config locations:
 
 ### Permissions
 
-Add qdrant tools to auto-approve in `~/ai/permissions/permissions.yaml`. Tool names vary by client — use the `find` and `store` operations for each server.
+Add qdrant tools to auto-approve in `~/ai/.rulesync/permissions.jsonc` (see `~/ai/docs/permissions.md`). Tool names vary by client — use the `find` and `store` operations for each server.
 
 ## MCP Tools
 

@@ -144,5 +144,5 @@ gateway restarted.
 
 The helper exposes `createCalendarItem`, `modifyCalendarItem` and
 `deleteCalendarItem`, not just reads. At the client permission layer (see
-`permissions.yaml`), reads and create auto-approve, since a wrong new item is
+`~/ai/.rulesync/permissions.jsonc`), reads and create auto-approve, since a wrong new item is
 cheap to fix, while modify and delete are gated to `ask`.
