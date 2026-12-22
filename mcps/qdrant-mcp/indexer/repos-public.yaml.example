@@ -56,8 +56,8 @@ skip_dirs:
   - .history
   - .external-cache
   - memory-backups
+  - packages
   - TestResults
-  - .history
 
 skip_files:
   - package-lock.json

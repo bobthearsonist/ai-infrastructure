@@ -127,7 +127,7 @@ skinparam nodesep 24
 skinparam ranksep 38
 hide stereotype
 
-title Qdrant RAG — Indexing Path (background, write time)\n<size:10>three independent watcher containers · verified against live system 2026-08-18</size>
+title Qdrant RAG — Indexing Path (background, write time)\n<size:10>three independent watcher containers</size>
 
 skinparam rectangle {
   BackgroundColor<<src>> #ECEFF1
@@ -158,8 +158,8 @@ rectangle "<b>C:\\Repositories</b>\nmounted ""/repos"" (read-only)" <<src>> as s
 rectangle "<b>Obsidian vault</b>\nmounted ""/vault""" <<src>> as src_vault
 
 ' ── watchers ─────────────────────────────────────────────
-rectangle "<b>repo-watcher-work</b>\n""qdrant-mcp-indexer:cpu""\nyaml ""watcher-repos.yaml""\nlock ""/app/.watcher-repos.lock""" <<work>> as w_work
-rectangle "<b>repo-watcher-public</b>\n""qdrant-mcp-indexer:cpu""\nyaml ""watcher-repos-public.yaml""\nlock ""/app/.watcher-repos-public.lock""" <<public>> as w_pub
+rectangle "<b>repo-watcher-work</b>\nimage per ""INDEXER_ACCEL""\nyaml ""watcher-repos.yaml""\nlock ""/app/.watcher-repos.lock""" <<work>> as w_work
+rectangle "<b>repo-watcher-public</b>\nimage per ""INDEXER_ACCEL""\nyaml ""watcher-repos-public.yaml""\nlock ""/app/.watcher-repos-public.lock""" <<public>> as w_pub
 rectangle "<b>obsidian-watcher</b>\n""qdrant-mcp-indexer:cpu""\nyaml ""watcher-obsidian.yaml""\nlock ""/app/.watcher.lock""" <<notes>> as w_obs
 
 ' ── indexers ─────────────────────────────────────────────
@@ -266,6 +266,9 @@ Each collection gets its own entry in `servers.json` (separate SSE endpoint), an
 # Copy example config and customize for your machine
 cp servers.json.example servers.json
 # Edit servers.json — declare one entry per collection you want exposed
+
+# Say what this machine embeds on (see Embedding hardware)
+echo 'INDEXER_ACCEL=<cpu, nvidia or intel>' >> .env
 
 # Build and start
 docker compose up -d --build
@@ -621,7 +624,9 @@ bash indexer/run.sh repos --dry-run
 REPOS_CONFIG=repos-public.yaml bash indexer/run.sh repos
 ```
 
-A one-shot run shares its corpus's state with the watcher, so it is incremental too. It
+A one-shot run shares its corpus's state with the watcher, so it is incremental too, and
+whichever starts second waits for the other to finish. `--force` re-embeds every file and
+still removes the points of files that are gone. It
 embeds on the hardware this machine sets in [`INDEXER_ACCEL`](#embedding-hardware).
 
 ### How It Works
@@ -647,6 +652,15 @@ non-zero before Qdrant or state is touched. A configured repo whose directory is
 is skipped and its state entries are kept. If a repo would lose more than half of its
 indexed files and at least 50, its deletions are skipped and the entries kept; pass
 `--allow-mass-delete` to apply them.
+
+### Tests
+
+They use an in-memory Qdrant and embed nothing, in the CPU image:
+
+```bash
+docker run --rm -v "$PWD/indexer:/src:ro" -w /src -e PYTHONDONTWRITEBYTECODE=1 \
+  qdrant-mcp-indexer:cpu python -m unittest discover -s tests
+```
 
 ### Metadata
 
@@ -714,7 +728,8 @@ Each machine sets what its repo indexer and watchers embed on, in this directory
 | `intel` | OpenVINO, on the iGPU | Docker Desktop on WSL2 |
 
 It is required. Without it every `docker compose` command in this directory stops with an
-error, so a machine never ends up on hardware nobody chose.
+error, and an indexer whose hardware doesn't start stops instead of switching to the CPU.
+OpenVINO itself runs the few operators it doesn't support on the CPU.
 
 Each value names a file in `accel/` that sets the image, devices and limits. To support
 other hardware, add a file there and a build target of the same name in `indexer/Dockerfile`.

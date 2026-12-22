@@ -12,6 +12,7 @@ services:
     volumes:
       - /usr/lib/wsl:/usr/lib/wsl:ro
     environment:
+      - INDEXER_ACCEL=intel
       - OPENVINO_DEVICE=GPU
       - OPENVINO_CACHE_DIR=/root/.cache/fastembed/openvino
     # Tokenizing and chunking still run on the CPU.

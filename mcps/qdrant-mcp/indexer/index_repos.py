@@ -3,6 +3,7 @@
 
 import argparse
 import errno
+import fcntl
 import hashlib
 import json
 import os
@@ -36,34 +37,47 @@ from filters import (
     should_skip_dir as _should_skip_dir,
 )
 
-# --- GPU detection ---
+# --- Embedding hardware ---
 
 
-def detect_providers() -> tuple[list, int]:
-    """Detect available ONNX Runtime providers. Returns (providers, batch_size)."""
-    try:
-        import onnxruntime as ort
+def select_providers(accel: str | None) -> tuple[list, int]:
+    """ONNX Runtime providers and batch size for INDEXER_ACCEL.
 
-        available = ort.get_available_providers()
-        if "CUDAExecutionProvider" in available:
-            return ["CUDAExecutionProvider"], 256
-        # Intel iGPU/NPU via the onnxruntime-openvino build ('intel' image
-        # target). Opt-in through OPENVINO_DEVICE because the EP is also
-        # listed when no usable device is mapped into the container.
-        ov_device = os.environ.get("OPENVINO_DEVICE")
-        if ov_device and "OpenVINOExecutionProvider" in available:
-            ov_options = {"device_type": ov_device, "precision": "FP16"}
-            # Persist compiled blobs so restarts skip the model compile.
-            ov_cache = os.environ.get("OPENVINO_CACHE_DIR")
-            if ov_cache:
-                ov_options["cache_dir"] = ov_cache
-            return [("OpenVINOExecutionProvider", ov_options), "CPUExecutionProvider"], 16
-    except ImportError:
-        pass
-    return ["CPUExecutionProvider"], 32
+    Raises rather than substituting other hardware: a silent switch shows up
+    only as an index that is hours behind.
+    """
+    if accel == "cpu":
+        return ["CPUExecutionProvider"], 32
+    if accel == "nvidia":
+        return ["CUDAExecutionProvider"], 256
+    if accel == "intel":
+        ov_options = {
+            "device_type": os.environ.get("OPENVINO_DEVICE", "GPU"),
+            "precision": "FP16",
+        }
+        # Persist compiled blobs so restarts skip the model compile.
+        ov_cache = os.environ.get("OPENVINO_CACHE_DIR")
+        if ov_cache:
+            ov_options["cache_dir"] = ov_cache
+        # OpenVINO hands operators it does not support to the CPU provider.
+        return [("OpenVINOExecutionProvider", ov_options), "CPUExecutionProvider"], 16
+    raise ValueError(f"INDEXER_ACCEL must be cpu, nvidia or intel, not {accel!r}")
 
 
-PROVIDERS, BATCH_SIZE = detect_providers()
+def require_provider(session, providers: list):
+    """Raise unless the session runs on the provider that was asked for.
+
+    ONNX Runtime drops a provider that fails to initialise and carries on with
+    the CPU, reporting it only as a warning.
+    """
+    first = providers[0]
+    wanted = first if isinstance(first, str) else first[0]
+    active = session.get_providers()
+    if not active or active[0] != wanted:
+        raise RuntimeError(f"{wanted} did not start; ONNX Runtime is using {active}")
+
+
+BATCH_SIZE = 32  # set from INDEXER_ACCEL or the config in main()
 
 # --- Constants (tied to mcp-server-qdrant, not user-configurable) ---
 
@@ -145,7 +159,7 @@ def load_config(config_path: str) -> dict:
     config["embedding_model"] = emb.get("model", EMBEDDING_MODEL)
     config["vector_size"] = emb.get("vector_size", VECTOR_SIZE)
     config["vector_name"] = emb.get("vector_name", VECTOR_NAME)
-    config["batch_size"] = emb.get("batch_size")  # None -> use auto-detected
+    config["batch_size"] = emb.get("batch_size")  # None -> the hardware's default
     return config
 
 
@@ -343,6 +357,23 @@ def load_state(state_file: Path) -> dict:
         return {}
 
 
+def lock_state(state_file: Path):
+    """Wait for exclusive use of a state file, and return the open lock.
+
+    A one-shot run and a watcher share this file from separate containers. Each
+    saves the whole state as it read it, so overlapping runs would drop each
+    other's entries and orphan their points. The kernel releases the lock when
+    the process ends, however it ends.
+    """
+    handle = open(state_file.with_name(f"{state_file.name}.lock"), "w")
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        print("Waiting for another indexer run on this corpus to finish", flush=True)
+        fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
 def save_state(state: dict, state_file: Path):
     """Persist indexing state."""
     # Serialize before touching the target: a formatting error then cannot leave
@@ -434,6 +465,7 @@ class EmbeddingPipeline:
         self._embedder = TextEmbedding(
             model_name=self._model_name, providers=self._providers
         )
+        require_provider(self._embedder.model.model, self._providers)
 
         # AST/token-aware chunker, bounded by the model's REAL tokenizer. Pull
         # it from the embedder (FastEmbed loads it internally); use a copy with
@@ -805,10 +837,13 @@ MASS_DELETE_MIN = 50
 def main():
     parser = argparse.ArgumentParser(description="Index Git repositories into Qdrant")
     parser.add_argument(
-        "--config", required=True, help="Path to repos.yaml config file"
+        "--config",
+        default=os.environ.get("INDEXER_CONFIG"),
+        required="INDEXER_CONFIG" not in os.environ,
+        help="Path to the repos config file (default: $INDEXER_CONFIG)",
     )
     parser.add_argument(
-        "--force", action="store_true", help="Full re-index (ignore state)"
+        "--force", action="store_true", help="Re-embed every file"
     )
     parser.add_argument("--dry-run", action="store_true", help="No writes to Qdrant")
     parser.add_argument(
@@ -840,8 +875,12 @@ def main():
     EMBEDDING_MODEL = cfg["embedding_model"]
     VECTOR_SIZE = cfg["vector_size"]
     VECTOR_NAME = cfg["vector_name"]
-    if cfg.get("batch_size"):
-        BATCH_SIZE = cfg["batch_size"]
+    try:
+        providers, default_batch = select_providers(os.environ.get("INDEXER_ACCEL"))
+    except ValueError as exc:
+        print(f"Error: {exc}")
+        sys.exit(1)
+    BATCH_SIZE = cfg.get("batch_size") or default_batch
 
     # State file is per-config so multiple configs (work + public) don't
     # fight over a single state JSON. Use the config stem so
@@ -894,16 +933,22 @@ def main():
     # serialise, so that ceiling became reachable and aborted whole runs.
     client = QdrantClient(url=qdrant_url, timeout=120)
     ensure_collection(client, collection_name)
-    pipeline = EmbeddingPipeline(EMBEDDING_MODEL, PROVIDERS, cfg["max_tokens"])
+    pipeline = EmbeddingPipeline(EMBEDDING_MODEL, providers, cfg["max_tokens"])
 
-    print(f"Providers: {PROVIDERS}")
+    print(f"Providers: {providers}")
     print(f"Batch size: {BATCH_SIZE}")
     print()
 
-    prev_state = {} if args.force else load_state(state_file)
+    lock = None if args.dry_run else lock_state(state_file)  # held until exit
+    prev_state = load_state(state_file)
+    if args.force:
+        # Blank the hashes instead of dropping the entries: every file is
+        # re-embedded, but the chunk counts still say which old points to
+        # delete for files that shrank or are gone.
+        prev_state = {k: {**v, "hash": ""} for k, v in prev_state.items()}
     new_state = {}
     # What is on disk, so unchanged state is never rewritten. None forces the
-    # first write when --force has ignored the file.
+    # first write when --force has changed the entries.
     last_saved = None if args.force else prev_state
     stats = {"skipped": 0, "indexed": 0, "unchanged": 0, "errors": 0, "chunks": 0,
              "minified": 0}

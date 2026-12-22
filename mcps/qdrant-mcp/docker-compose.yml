@@ -201,8 +201,9 @@ services:
       service: indexer
     container_name: repo-indexer
     mem_limit: 3g
-    command: ["python3", "index_repos.py", "--config", "/app/${REPOS_CONFIG:-repos-work.yaml}"]
+    command: ["python3", "index_repos.py"]
     environment:
+      - INDEXER_CONFIG=/app/${REPOS_CONFIG:-repos-work.yaml}
       - QDRANT_URL=http://qdrant:6333
       - PYTHONUNBUFFERED=1
       - FASTEMBED_CACHE_PATH=/root/.cache/fastembed

@@ -34,8 +34,7 @@ case "$INDEXER" in
         ;;
     repos)
         SERVICE=repo-indexer
-        export REPOS_CONFIG="${REPOS_CONFIG:-repos-work.yaml}"
-        CMD=(python3 index_repos.py --config "/app/$REPOS_CONFIG")
+        CMD=(python3 index_repos.py)  # compose sets INDEXER_CONFIG from REPOS_CONFIG
         ;;
 esac
 
