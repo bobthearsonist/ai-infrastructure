@@ -3,7 +3,6 @@
 
 import argparse
 import errno
-import fcntl
 import hashlib
 import json
 import os
@@ -36,6 +35,7 @@ from filters import (
     should_index_stat,
     should_skip_dir as _should_skip_dir,
 )
+from run_state import keep_failed, lock_state, mark_stale
 
 # --- Embedding hardware ---
 
@@ -355,23 +355,6 @@ def load_state(state_file: Path) -> dict:
         # fail every run until someone deleted the file by hand.
         print(f"WARNING: unreadable state file {state_file} ({exc}); starting empty")
         return {}
-
-
-def lock_state(state_file: Path):
-    """Wait for exclusive use of a state file, and return the open lock.
-
-    A one-shot run and a watcher share this file from separate containers. Each
-    saves the whole state as it read it, so overlapping runs would drop each
-    other's entries and orphan their points. The kernel releases the lock when
-    the process ends, however it ends.
-    """
-    handle = open(state_file.with_name(f"{state_file.name}.lock"), "w")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        print("Waiting for another indexer run on this corpus to finish", flush=True)
-        fcntl.flock(handle, fcntl.LOCK_EX)
-    return handle
 
 
 def save_state(state: dict, state_file: Path):
@@ -942,10 +925,7 @@ def main():
     lock = None if args.dry_run else lock_state(state_file)  # held until exit
     prev_state = load_state(state_file)
     if args.force:
-        # Blank the hashes instead of dropping the entries: every file is
-        # re-embedded, but the chunk counts still say which old points to
-        # delete for files that shrank or are gone.
-        prev_state = {k: {**v, "hash": ""} for k, v in prev_state.items()}
+        prev_state = mark_stale(prev_state)
     new_state = {}
     # What is on disk, so unchanged state is never rewritten. None forces the
     # first write when --force has changed the entries.
@@ -1054,6 +1034,8 @@ def main():
             if old_ids and not args.dry_run:
                 client.delete(collection_name=collection_name, points_selector=old_ids)
         print(f"  DELETED {del_key}")
+
+    new_state.update(keep_failed(prev_state, new_state, current_keys))
 
     # Carry forward state for repos not in current config
     for key, value in prev_state.items():

@@ -372,6 +372,9 @@ default_collection: notes-personal
 `skip_dirs` routes to `notes-personal`. Work-only machines should keep
 `skip_unrouted: true`, omit `notes-personal`, and index only the explicit work route.
 
+After a route changes, the next run moves the notes it affects: their points leave the old
+collection. `--force` is not needed.
+
 #### First-Time Setup
 
 ```bash
@@ -717,6 +720,13 @@ QDRANT_MCP_CONFIG=/path/to/private-repo/config/qdrant-mcp/servers.json
 
 They default to `./indexer` and `./servers.json`. Copy each `*.example` to start.
 
+The containers mount these files, but most are read only at startup. Restart the watcher
+after changing its repo list, skip rules or `watcher-*.yaml`, and `qdrant-mcp` after changing
+`servers.json`.
+
+The containers also need `VAULT_PATH` (the vault) and `REPOS_BASE` (the folder holding the
+repositories), in the environment or in `.env`. `run.sh` reads both from `~/ai/local.yaml`.
+
 ### Embedding hardware
 
 Each machine sets what its repo indexer and watchers embed on, in this directory's `.env`:
@@ -760,6 +770,17 @@ A stale lock is therefore invisible to the other containers and produces no glob
 This is exactly how `code-work__jina` went 35 days without an update while `code-public__jina`
 kept indexing normally. When a collection looks stale, check that watcher's lock and logs
 specifically — a healthy sibling proves nothing.
+
+`lockfile present` in the log is normal while a run is in progress. Before treating the lock
+as stale, check its age and that no indexer is running:
+
+```bash
+docker exec <watcher> ls -la /app/
+docker top <watcher>
+```
+
+A lock older than 2 hours (`lock_stale_seconds`) is reclaimed on the watcher's next trigger.
+To clear one sooner, remove that file with `docker exec <watcher> rm`; a restart keeps it.
 
 Index state, by contrast, lives in the `indexer-state` named volume, mounted at `/state`
 (`INDEXER_STATE_DIR`) in every indexer and watcher, so it survives container replacement

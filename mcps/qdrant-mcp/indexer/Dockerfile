@@ -22,6 +22,7 @@ COPY index_obsidian.py .
 COPY index_repos.py .
 COPY chunking.py .
 COPY filters.py .
+COPY run_state.py .
 COPY watcher.py .
 
 # ---- NVIDIA target ----
@@ -44,6 +45,7 @@ COPY index_obsidian.py .
 COPY index_repos.py .
 COPY chunking.py .
 COPY filters.py .
+COPY run_state.py .
 COPY watcher.py .
 
 ENV NVIDIA_VISIBLE_DEVICES=all
@@ -76,6 +78,7 @@ COPY index_obsidian.py .
 COPY index_repos.py .
 COPY chunking.py .
 COPY filters.py .
+COPY run_state.py .
 COPY watcher.py .
 
 ENV LD_LIBRARY_PATH=/usr/lib/wsl/lib

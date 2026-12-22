@@ -31,6 +31,7 @@ from qdrant_client.models import (
 )
 
 from filters import vault_name_indexable, vault_route, vault_skipped
+from run_state import keep_failed, lock_state, mark_stale
 
 # Required top-level keys
 REQUIRED_KEYS = [
@@ -304,7 +305,10 @@ class Indexer:
         for collection in self.collections:
             self.ensure_collection(client, collection)
 
-        prev_state = {} if force else self.load_state()
+        lock = None if dry_run else lock_state(self.state_file)  # held until exit
+        prev_state = self.load_state()
+        if force:
+            prev_state = mark_stale(prev_state)
         new_state = {}
         stats = {
             "skipped": 0,
@@ -351,10 +355,11 @@ class Indexer:
 
             current_files.add(rel_str)
 
-            # Check if file changed
+            # A new route counts as a change, so the note moves collection.
             h = self.file_hash(md_file)
-            if rel_str in prev_state and prev_state[rel_str]["hash"] == h:
-                new_state[rel_str] = prev_state[rel_str]
+            prev = prev_state.get(rel_str)
+            if prev and prev["hash"] == h and prev.get("collection", collection) == collection:
+                new_state[rel_str] = prev
                 stats["unchanged"] += 1
                 continue
 
@@ -370,6 +375,8 @@ class Indexer:
             chunks = self.chunk_markdown(content)
 
             if not chunks:
+                # An emptied note is cleaned up like a deleted one.
+                current_files.discard(rel_str)
                 stats["skipped"] += 1
                 continue
 
@@ -498,8 +505,10 @@ class Indexer:
                 )
             print(f"  DELETED {del_file}")
 
-        # Skip the write when nothing changed. --force ignored the file on
-        # disk, so prev_state is not what is there; always write then.
+        new_state.update(keep_failed(prev_state, new_state, current_files))
+
+        # Skip the write when nothing changed. --force changed prev_state from
+        # what is on disk, so always write then.
         if not dry_run and (force or new_state != prev_state):
             self.save_state(new_state)
 
@@ -523,7 +532,7 @@ def main():
     parser = argparse.ArgumentParser(description="Index Obsidian vault into Qdrant")
     parser.add_argument("--config", "-c", help="Path to indexer.yaml config file")
     parser.add_argument(
-        "--force", "-f", action="store_true", help="Force full re-index"
+        "--force", "-f", action="store_true", help="Re-embed every note"
     )
     parser.add_argument(
         "--dry-run", "-n", action="store_true", help="Preview without writing"
