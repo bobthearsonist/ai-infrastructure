@@ -1,0 +1,40 @@
+name: context-lens
+
+# Baked overlay — builds the image FROM your local source tree (including
+# uncommitted changes) using the source repo's own multi-stage Dockerfile,
+# then runs the built artifact in production mode: `node dist/cli.js`.
+#
+# Unlike docker-compose.dev.yml this does NOT bind-mount source and does NOT
+# run tsc --watch / nodemon -L / vite, so there is NO filesystem polling
+# (CHOKIDAR_USEPOLLING) keeping the Docker Desktop VM awake. This is the
+# battery-friendly way to run YOUR fork day-to-day.
+#
+# Usage (build + run):
+#   docker compose -f docker-compose.yml -f docker-compose.baked.yml up -d --build
+#
+# After editing source, re-run the same command — the --build re-bakes your
+# changes (deps layer is cached, so only COPY + pnpm build + build:ui re-run).
+#
+# Use docker-compose.dev.yml instead ONLY when actively hot-reload developing.
+#
+# CONTEXT_LENS_SRC must point at your local context-lens checkout. Set
+# it in .env (same var the dev overlay uses). NOTE: docker compose does NOT expand "~", so this must be absolute.
+
+services:
+  context-lens:
+    build:
+      context: ${CONTEXT_LENS_SRC:?set CONTEXT_LENS_SRC in .env}
+      dockerfile: Dockerfile
+    image: context-lens-baked
+    environment:
+      NODE_OPTIONS: "--max-old-space-size=8192"
+    deploy:
+      resources:
+        limits:
+          memory: 10g
+    # Replace the base file's `npm install -g context-lens@latest && npx ...`
+    # startup with the baked artifact. These REPLACE (not merge) the base
+    # file's entrypoint/command per compose override semantics, so no npm
+    # pull, no watchers, no polling.
+    entrypoint: ["node", "dist/cli.js"]
+    command: ["--no-open"]
