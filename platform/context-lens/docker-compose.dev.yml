@@ -33,13 +33,17 @@ services:
     environment:
       CONTEXT_LENS_BIND_HOST: "0.0.0.0"
       CONTEXT_LENS_MAX_SESSIONS: "${CONTEXT_LENS_MAX_SESSIONS:-1000}"
-      # Heap ceiling sits below the container mem_limit so V8 GCs before
-      # Docker SIGKILLs (measured startup peak ~2.4G loading all sessions).
-      NODE_OPTIONS: "--max-old-space-size=3072"
+      # Startup loads the whole state file into memory; a 2 GB one exceeds a 3 GB heap.
+      NODE_OPTIONS: "--max-old-space-size=8192"
+      # Docker Desktop on macOS/Windows does NOT forward host inotify events
+      # into the container over the bind mount, so event-based watchers (vite,
+      # nodemon's chokidar) never see host edits → no hot reload. Force polling.
+      CHOKIDAR_USEPOLLING: "true"
+      CHOKIDAR_INTERVAL: "300"
     deploy:
       resources:
         limits:
-          memory: 3584m
+          memory: 10g
     healthcheck:
       # Build from source (~30s subsequent, ~2 min first) + session data
       # loading (~2-3 min) before the analysis server binds port 4041.
@@ -60,9 +64,14 @@ services:
         echo "Source mount ready."
 
         # --- Install and build (fast on subsequent runs — named volumes persist node_modules) ---
+        # Subshells keep cwd pinned at /app: a bare `cd ui && pnpm install && cd ..`
+        # leaves cwd in /app/ui if pnpm install exits non-zero (pnpm v11 build-script
+        # gate), and `set -e` does NOT abort because a non-final command in an && list
+        # is exempt — so `concurrently` would then run `cd ui` from /app/ui and crash-loop.
+        # --ignore-scripts (matching the root install) avoids the build-script gate.
         set -e
         pnpm install --ignore-scripts
-        cd ui && pnpm install && cd ..
+        (cd /app/ui && pnpm install --ignore-scripts)
         if [ ! -f /app/dist/cli.js ]; then
           echo "Building backend (first run)..."
           pnpm run build
@@ -74,7 +83,10 @@ services:
         set +e
 
         # --- Dev servers ---
+        # tsc needs explicit polling watchers too (--watchFile/--watchDirectory);
+        # nodemon needs -L (legacy/polling watch). Without these, host edits on
+        # macOS/Windows Docker never trigger a recompile or restart.
         concurrently -k -n tsc,srv,ui -c blue,green,magenta \
-          "npx tsc --watch --preserveWatchOutput" \
-          "nodemon --delay 1 --exitcrash --watch dist dist/cli.js -- --no-open" \
-          "cd ui && pnpm dev --host 0.0.0.0"
+          "npx tsc --watch --preserveWatchOutput --watchFile priorityPollingInterval --watchDirectory dynamicprioritypolling" \
+          "nodemon -L --delay 1 --exitcrash --watch dist dist/cli.js -- --no-open" \
+          "cd /app/ui && pnpm dev --host 0.0.0.0"

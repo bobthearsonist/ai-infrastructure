@@ -48,6 +48,17 @@ cp .env.example .env
 docker compose down
 ```
 
+## Run a local build (no file watching)
+
+The baked overlay builds the image from your source checkout and runs the result. It uses no file
+polling, so it is the lighter choice for daily use. Set `CONTEXT_LENS_SRC` in `.env`, then:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.baked.yml up -d --build
+```
+
+Run the same command again after changing the source.
+
 ## Development (hot-reload from source)
 
 The dev overlay mounts your local context-lens source into the container so changes rebuild and reload automatically.
