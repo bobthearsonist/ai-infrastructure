@@ -40,6 +40,10 @@ services:
       TZ: America/New_York
       # No terminal, sudo, file transfer or app launcher in the viewer desktop.
       HARDEN_DESKTOP: 'true'
+      # The desktop launches Chromium only once, so closing its last window or a
+      # crash would leave the container up with no browser and no CDP. This turns
+      # on the image's watchdog, which relaunches it.
+      RESTART_APP: 'true'
       # Cross-site WebSocket-hijacking guard. The image ships '*', which lets any
       # page open in the host browser reuse its cached basic-auth credentials to
       # drive this browser. Listed explicitly because nginx forwards Host without
