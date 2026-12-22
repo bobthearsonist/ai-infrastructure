@@ -1,37 +1,49 @@
 {
   "_comment": "Copy to servers.json and enable the servers for your machine",
-  "_comment_work": "qdrant-work: Obsidian vault notes (all machines)",
-  "_comment_code": "qdrant-code: Indexed repository code (machines with repos checked out)",
-  "_comment_personal": "qdrant-personal: Personal Obsidian vault (home machine only)",
+  "_comment_notes_work": "qdrant-notes-work: Work Obsidian vault notes",
+  "_comment_code_work": "qdrant-code-work: Work repository code",
+  "_comment_code_public": "qdrant-code-public: Public and personal repository code",
+  "_comment_notes_personal": "qdrant-notes-personal: Personal Obsidian vault notes (home machine only)",
   "mcpServers": {
-    "qdrant-work": {
+    "qdrant-notes-work": {
       "command": "mcp-server-qdrant",
       "args": [],
       "env": {
         "QDRANT_URL": "http://qdrant:6333",
-        "COLLECTION_NAME": "work",
+        "COLLECTION_NAME": "notes-work",
         "EMBEDDING_MODEL": "sentence-transformers/all-MiniLM-L6-v2",
         "TOOL_FIND_DESCRIPTION": "Look up indexed Obsidian vault work notes (Work captain's log, project notes, meeting notes). Use when searching for past work context, session summaries, or project documentation.",
         "TOOL_STORE_DESCRIPTION": "Store new entries in the Obsidian work notes search index. The 'information' parameter should contain the text to index for future RAG searches."
       }
     },
-    "qdrant-code": {
+    "qdrant-code-work": {
       "command": "mcp-server-qdrant",
       "args": [],
       "env": {
         "QDRANT_URL": "http://qdrant:6333",
-        "COLLECTION_NAME": "code",
-        "EMBEDDING_MODEL": "sentence-transformers/all-MiniLM-L6-v2",
-        "TOOL_FIND_DESCRIPTION": "Search indexed source code from Git repositories. Use when looking for code examples, implementations, patterns, or understanding how something is coded in the codebase.",
-        "TOOL_STORE_DESCRIPTION": "Store new entries in the source code search index. The 'information' parameter should contain code or code descriptions to index for future searches."
+        "COLLECTION_NAME": "code-work__jina",
+        "EMBEDDING_MODEL": "jinaai/jina-embeddings-v2-base-code",
+        "TOOL_FIND_DESCRIPTION": "Search indexed source code from work repositories. Use when looking for code examples, implementations, patterns, or understanding how work code is structured.",
+        "TOOL_STORE_DESCRIPTION": "Store new entries in the work source code search index. The 'information' parameter should contain code or code descriptions to index for future searches."
       }
     },
-    "qdrant-personal": {
+    "qdrant-code-public": {
       "command": "mcp-server-qdrant",
       "args": [],
       "env": {
         "QDRANT_URL": "http://qdrant:6333",
-        "COLLECTION_NAME": "personal",
+        "COLLECTION_NAME": "code-public__jina",
+        "EMBEDDING_MODEL": "jinaai/jina-embeddings-v2-base-code",
+        "TOOL_FIND_DESCRIPTION": "Search indexed source code from public and personal repositories. Use when looking for examples or implementation details in personal AI tooling.",
+        "TOOL_STORE_DESCRIPTION": "Store new entries in the public source code search index. The 'information' parameter should contain code or code descriptions to index for future searches."
+      }
+    },
+    "qdrant-notes-personal": {
+      "command": "mcp-server-qdrant",
+      "args": [],
+      "env": {
+        "QDRANT_URL": "http://qdrant:6333",
+        "COLLECTION_NAME": "notes-personal",
         "EMBEDDING_MODEL": "sentence-transformers/all-MiniLM-L6-v2",
         "TOOL_FIND_DESCRIPTION": "Search indexed personal Obsidian vault content. Use when looking for personal notes, non-work items, or home-related documentation.",
         "TOOL_STORE_DESCRIPTION": "Store new entries in the personal notes search index. The 'information' parameter should contain personal note text to index for future searches."
