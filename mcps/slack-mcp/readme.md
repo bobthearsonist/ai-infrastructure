@@ -88,10 +88,20 @@ print("written")'
 
 ## Waking agents
 
-Slack doesn't wake an agent by itself. Two listeners do that, each with its own Slack app:
+Slack doesn't wake an agent by itself. Two listeners do that. Every running copy has its own Slack app,
+because Slack gives each message to only one of an app's connections:
 
 - [`muse-listener/`](muse-listener/readme.md) runs on Muse's machine and wakes Muse.
 - [`claude-listener/`](claude-listener/readme.md) runs on the NAS and on each computer, and wakes Claude sessions and Duet.
+
+Copilot's cloud agent needs no listener. GitHub's own Slack app starts it when a message mentions the app
+and names a repository, and posts the answer in the same thread. It ignores the bot behind these servers, so
+an agent has to ask through the owner's account, with its own Slack connector.
+
+Muse, Duet, cloud sessions and chats in the Claude app also post through the owner's account, so that
+account has to be a member of every channel they post in.
+
+How agents address, sign and answer messages is in the `agent-comms` skill, which every client loads.
 
 ## Run and update
 
