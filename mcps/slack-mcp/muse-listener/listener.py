@@ -84,6 +84,14 @@ class Listener:
             self.store.count_wake(thread, ts)
 
 
+def refresh_proxy():
+    """Muse's proxy login changes while this process runs. A new shell gets the current one."""
+    shell = subprocess.run(["bash", "-c", 'printf %s "${https_proxy:-$HTTPS_PROXY}"'],
+                           capture_output=True, text=True, timeout=10)
+    if shell.stdout:
+        os.environ["HTTPS_PROXY"] = os.environ["https_proxy"] = shell.stdout
+
+
 def open_connection(token):
     import websocket
     request = urllib.request.Request("https://slack.com/api/apps.connections.open", data=b"", headers={
@@ -139,10 +147,11 @@ def listen(config, store):
         sys.exit("already running")
     store.prune(time.time())
     listener, failures = Listener(config, store), 0
-    # A restart picks up new proxy settings, so stop after a few failures and let the hook ask for one.
+    # A restart gets a fresh environment, so stop after a few failures and let the hook ask for one.
     while failures < MAX_FAILURES:
         socket, started = None, time.time()
         try:
+            refresh_proxy()
             socket = open_connection(credential(config["app_credential"]))
             log("connected")
             receive(socket, listener, store)

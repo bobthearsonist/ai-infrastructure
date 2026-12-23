@@ -177,6 +177,18 @@ class ConnectionTest(Case):
         [item] = self.store.due(time.time())
         self.assertAlmostEqual(item["catch_up_since"], time.time() - 3600, delta=5)
 
+    def test_a_changed_proxy_login_is_picked_up(self):
+        settings = self.store.root / "shell-settings"
+        settings.write_text("export https_proxy=http://new@proxy:1\n")
+        old = {"BASH_ENV": str(settings), "HTTPS_PROXY": "http://old@proxy:1", "https_proxy": "http://old@proxy:1"}
+        with mock.patch.dict(os.environ, old):
+            listener.refresh_proxy()
+            self.assertEqual({os.environ["HTTPS_PROXY"], os.environ["https_proxy"]}, {"http://new@proxy:1"})
+        without = {key: value for key, value in os.environ.items() if key.lower() not in ("https_proxy", "bash_env")}
+        with mock.patch.dict(os.environ, without, clear=True):
+            listener.refresh_proxy()
+            self.assertNotIn("HTTPS_PROXY", os.environ)
+
     def test_only_one_listener_runs(self):
         lock = listener.only_instance(self.store)
         self.assertIsNone(listener.only_instance(self.store))
