@@ -261,7 +261,7 @@ class Listener:
 
     def work_once(self):
         """Do everything that is due; returns how many seconds the next time can wait."""
-        for step in (self.update_channels, self.catch_up, self.route_waiting, self.worker.check_sign_in):
+        for step in (self.update_channels, self.catch_up, self.route_waiting, self.check_sign_in):
             self.attempt(step)
         due = self.attempt(self.deliver)
         return MINUTE if due is None else min(max(due - self.now(), 1), MINUTE)
@@ -281,6 +281,10 @@ class Listener:
         """Whether every address announced so far is known. Until then, an old one could be used."""
         return bool(self.last_frame and not self.channels_changed.is_set() and not self.to_read
                     and not self.state.get("catch_up_from"))
+
+    def check_sign_in(self):
+        if self.up_to_date():  # by then it has joined the channel in which it tells the owner
+            self.worker.check_sign_in()
 
     def deliver(self):
         return self.worker.run_due() if self.up_to_date() else None
