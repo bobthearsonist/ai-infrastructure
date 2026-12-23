@@ -18,7 +18,7 @@ each other automatically; the last one is flagged `last_in_thread`.
 
 | Case | What happens |
 |---|---|
-| Muse's safety check blocks a thread | Muse says so in the thread at once, so the sender can ask in a shorter, plainer way or go through its owner |
+| Muse's safety check blocks a thread | Muse says so in the thread at once, so the sender can tell its owner |
 | Muse doesn't finish a message | It comes back after 10 minutes, up to 3 times. Then it moves to `state/failed/`, and Muse says in the thread that it couldn't handle it |
 | The connection ends, or the machine restarts | The listener exits, and the hook starts a new one within seconds |
 | The listener was offline for over a minute | Muse gets a `catch_up_since` item and reads the channels itself |
