@@ -38,7 +38,8 @@ note says it is the last.
 Two things to know:
 
 - Don't rename a channel. Archive it and open a new one, or answers to earlier questions won't arrive.
-- A message sent in the same moment a session moves to another place can be missed.
+- A session that moves to another place can miss messages sent since the computer it left went to sleep or
+  was switched off. After moving, have it read its inbox and its open threads once.
 
 ## When something fails
 
@@ -53,7 +54,10 @@ Two things to know:
 | A message arrives in an inbox without an address, or with one at a place that has no copy | It says so in the message's thread, at most once a day for each sender and ten times for each channel. Only for the names in `report_missing_address` |
 | A thread has used up an inbox's ten wakes | It says so in the thread, once. A new thread wakes the inbox again |
 | The connection ends | It reconnects by itself, waiting up to a minute between attempts, and then reads what it missed |
-| One channel or thread can't be read | After an hour the other channels go on without it. Its messages are given up after a day, and only the log says so |
+| One channel can't be read after a gap | After an hour the others go on without it. What was posted in it during the gap is given up, and only the log says so |
+| One thread can't be read | The others go on without it. Its messages are given up after a day, and only the log says so |
+| Slack refuses to let it join a channel | It tries again after 1, 2, 4... minutes, at most an hour apart |
+| The disk is full | Messages wait until there is space. The container becomes `unhealthy`, and `manage.sh status` shows it |
 | Slack refuses the app, for example after a token was revoked | Messages wait until that is repaired. The container becomes `unhealthy`, and `manage.sh status` shows it |
 | It can't start, or stops | Docker or launchd starts it again. The reason is in the log |
 

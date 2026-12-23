@@ -36,6 +36,8 @@ OVERLAP = 10 * MINUTE
 # How old the first message of a thread can be for a catch-up to find new replies in it.
 LOOK_BACK = 30 * DAY
 LONGEST_PAUSE = MINUTE
+# The second thread retries at least this often, unless the computer sleeps or is offline.
+OFTEN = 10 * MINUTE
 # A day, for each channel. Senders choose their own signature, so a limit for each isn't enough.
 MAX_MISSING_ADDRESS_NOTICES = 10
 PAGE = 200
@@ -125,7 +127,9 @@ class Listener:
         self.wake, self.gap, self.channels_changed = threading.Event(), threading.Event(), threading.Event()
         self.names = json.loads(state.get("channels") or "{}")  # channel ID -> name
         self.to_read = {}  # channel ID -> read its messages since
-        self.unreadable = {}  # channel ID -> since when reading it fails
+        self.reading = False  # to_read was filled after a gap, and isn't finished
+        self.unjoined = {}  # channel ID -> [how often joining it failed, when to try again]
+        self.unreadable = {}  # channel ID -> [when reading it first failed, and last]
         self.unroutable = {}  # thread -> [when routing it first failed, and last]
         self.refused = set()  # steps that failed because Slack refuses the app
 
@@ -163,7 +167,7 @@ class Listener:
                 if opcode == ABNF.OPCODE_TEXT and not self.handle(json.loads(frame.data), acknowledge):
                     return
                 self.last_frame = self.now()
-                if not self.refused:
+                if not self.refused and not self.missed:
                     self.alive.touch()  # the container's health check looks at its age
         finally:
             socket.close()
@@ -180,6 +184,7 @@ class Listener:
             log("connected")
             # However short the gap was: Slack doesn't promise to resend what it couldn't deliver.
             self.mark_gap()
+            self.missed = False
             return True
         try:
             if self.missed:
@@ -261,7 +266,8 @@ class Listener:
 
     def work_once(self):
         """Do everything that is due; returns how many seconds the next time can wait."""
-        for step in (self.update_channels, self.catch_up, self.route_waiting, self.check_sign_in):
+        for step in (self.update_channels, self.join_again, self.catch_up, self.route_waiting,
+                     self.check_sign_in):
             self.attempt(step)
         due = self.attempt(self.deliver)
         return MINUTE if due is None else min(max(due - self.now(), 1), MINUTE)
@@ -309,6 +315,7 @@ class Listener:
             self.names = names
             self.to_read = {channel: since for channel, since in self.to_read.items() if channel in names}
             self.state.set("channels", json.dumps(names))
+            self.unjoined = {}
             for item in channels:
                 if not item.get("is_member"):
                     self.join(item["id"])
@@ -316,12 +323,19 @@ class Listener:
             self.channels_changed.set()
             raise
 
-    def join(self, channel):
+    def join_again(self):
+        for channel, (failures, at) in list(self.unjoined.items()):
+            if self.now() >= at:
+                self.join(channel, failures)
+
+    def join(self, channel, failures=0):
         try:
             self.slack.call("conversations.join", channel=channel)
         except SlackError as error:
             log("could not join", channel, reason(error))
+            self.unjoined[channel] = [failures + 1, self.now() + min(MINUTE * 2 ** failures, HOUR)]
             return
+        self.unjoined.pop(channel, None)
         # Slack sends no events for what was posted before joining, such as a new session's address.
         self.to_read[channel] = max(self.state.get("first_start"), self.now() - 7 * DAY)
 
@@ -334,7 +348,9 @@ class Listener:
             for channel in self.names:
                 self.to_read[channel] = min(since, self.to_read.get(channel, since))
             self.gap.clear()  # before reading, so that a gap during it is noticed
-        if not self.to_read:
+            self.reading = True
+        # An empty to_read can still need finishing: archiving the last unread channel empties it.
+        if not self.to_read and not self.reading:
             return
         for channel, since in list(self.to_read.items()):
             try:
@@ -344,17 +360,23 @@ class Listener:
                         or isinstance(error, OSError) and self.now() - self.last_frame > MINUTE):
                     raise
                 if str(error) not in GONE:
-                    failing = self.now() - self.unreadable.setdefault(channel, self.now())
-                    if failing < HOUR:
+                    times = self.unreadable.setdefault(channel, [self.now(), self.now()])
+                    # Once given up, it stays so until it can be read, or it would hold up each catch-up.
+                    if times[1] - times[0] < HOUR and self.now() - times[1] > OFTEN:
+                        times[0] = self.now()  # asleep or offline since
+                    times[1] = self.now()
+                    if times[1] - times[0] < HOUR:
                         raise
                 log("could not read", channel, reason(error))
             else:
                 self.unreadable.pop(channel, None)
             del self.to_read[channel]
-        self.state.set("learned", True)
+        self.reading = False
         with self.lock:
-            if not self.gap.is_set():
-                self.state.set("catch_up_from", None)
+            if self.gap.is_set():
+                return  # there was another gap meanwhile
+            self.state.set("learned", True)
+            self.state.set("catch_up_from", None)
         log("caught up")
 
     def read_channel(self, channel, since):

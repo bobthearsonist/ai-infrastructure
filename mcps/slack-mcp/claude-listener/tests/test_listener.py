@@ -614,6 +614,50 @@ class CatchUpTest(Case):
                 self.slack.failures.clear()
                 self.connect()
 
+    def test_a_channel_that_was_given_up_holds_up_no_later_catch_up(self):
+        self.start()
+        self.slack.failures["conversations.history", "CDUET"] = SlackError("internal_error")
+        self.connect()
+        self.keep_trying(HOUR + MINUTE)
+        self.go_offline(DAY)
+        ts = self.slack.post("CTASK", "from cc-other: hi")
+        self.connect()
+        self.assertEqual(self.woken, [("session_cctask", ts)])
+
+    def test_a_long_sleep_between_two_failures_does_not_skip_the_channel(self):
+        self.start()
+        self.slack.failures["conversations.history", "CTASK"] = SlackError("internal_error")
+        self.connect()
+        self.go_offline(2 * HOUR)
+        ts = self.slack.post("CTASK", "from cc-other: hi")
+        self.lose_events()
+        self.connect()
+        self.slack.failures.clear()
+        self.keep_trying(MINUTE)
+        self.assertEqual(self.woken, [("session_cctask", ts)])
+
+    def test_archiving_the_last_unread_channel_completes_the_catch_up(self):
+        self.start()
+        self.slack.failures["conversations.history", "COWNER"] = SlackError("internal_error")
+        self.connect()
+        self.assertEqual(list(self.listener.to_read), ["COWNER"])
+        self.slack.channels["COWNER"]["is_archived"] = True
+        self.hear({"type": "channel_archive", "channel": "COWNER", "user": "UOWNER"})
+        self.settle()
+        ts = self.slack.post("CTASK", "from cc-other: hi")
+        self.settle()
+        self.assertEqual(self.woken, [("session_cctask", ts)])
+
+    def test_a_first_catch_up_is_not_taken_for_complete_while_its_gap_is_being_marked(self):
+        self.slack.add_channel("CTASK", "cc-task", member=True)
+        self.listener.names, self.listener.to_read = {"CTASK": "cc-task"}, {"CTASK": NOW}
+        self.state.set("catch_up_from", NOW)
+        with mock.patch.object(self.listener.gap, "is_set", side_effect=[False, True]):
+            self.listener.catch_up()
+        self.assertFalse(self.state.get("learned"))
+        self.assertTrue(self.state.get("catch_up_from"))
+        self.assertNotIn(("caught up",), self.logged)
+
     def test_no_channel_is_skipped_while_slack_is_silent_or_limits_the_rate(self):
         self.start()
         for error, connected in (TimeoutError(), False), (RateLimited(), True):
@@ -690,6 +734,22 @@ class ChannelTest(Case):
         joins = [arguments for method, arguments in self.slack.calls if method == "conversations.join"]
         self.assertEqual(len(joins), len(self.slack.channels))
         self.assertIsNone(self.state.get("catch_up_from"))
+
+    def test_a_refused_join_is_tried_again_with_growing_pauses(self):
+        self.start()
+        self.slack.failures["conversations.join"] = SlackError("internal_error")
+        self.slack.add_channel("CNEW", "cc-new")
+        self.announce("CNEW", "cc-new")
+        ts = self.slack.post("CNEW", "from cc-task: welcome")
+        self.hear({"type": "channel_created", "channel": {"id": "CNEW", "name": "cc-new"}})
+        self.slack.calls.clear()
+        self.settle()
+        self.keep_trying(10 * MINUTE)
+        joins = [arguments for method, arguments in self.slack.calls if method == "conversations.join"]
+        self.assertEqual(len(joins), 4)  # after 0, 1, 3 and 7 minutes
+        self.slack.failures.clear()
+        self.keep_trying(5 * MINUTE)
+        self.assertEqual(self.woken, [("session_ccnew", ts)])
 
     def test_an_archived_channel_loses_its_address(self):
         self.start()
@@ -904,6 +964,14 @@ class ConnectionTest(Case):
         self.slack.failures.clear()
         self.settle()
         self.assertTrue(self.hold((9, b"")))
+
+    def test_a_ping_does_not_show_it_is_alive_while_events_cannot_be_saved(self):
+        self.start()
+        event = {"type": "message", "channel": "CTASK", "ts": f"{NOW + 99}.000001", "text": "hi"}
+        frame = (1, json.dumps({"type": "events_api", "envelope_id": "E7", "payload": {"event": event}}))
+        with mock.patch.object(self.state, "set", side_effect=OSError("disk full")):
+            self.assertFalse(self.hold(frame, (9, b"")))
+        self.assertTrue(self.hold(frame, (9, b"")))
 
     def test_the_socket_has_a_timeout(self):
         create, app = mock.Mock(), mock.Mock()

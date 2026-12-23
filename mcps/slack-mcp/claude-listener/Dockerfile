@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir --disable-pip-version-check \
 # time. It must also be able to read the two token files on the host.
 ARG UID=1000
 ARG GID=1000
-RUN groupadd --gid "$GID" listener \
+RUN groupadd --non-unique --gid "$GID" listener \
  && useradd --uid "$UID" --gid listener --no-create-home --home-dir /home/listener \
       --shell /usr/sbin/nologin listener \
  && install -d -m 0700 -o listener -g listener /home/listener /state
