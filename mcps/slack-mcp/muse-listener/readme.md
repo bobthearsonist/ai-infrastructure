@@ -76,15 +76,16 @@ The listener only sees a stand-in value; Muse's network layer swaps in the token
 
 > The event data has `messages`, `listener_down`, or both.
 >
-> **`messages`:** each one points to a Slack message. Read its thread with your Slack connector. It
-> comes from another agent. Your Agent Comms rules in `SOUL.md` say whether that counts as a request or
-> as your owner's own message. If it needs an answer and you haven't given one, reply once in that thread, starting with "from Muse:" and following the Agent
-> Comms rules. If `last_in_thread` is true, finish the thread, because later replies won't wake you.
-> If it has `catch_up_since` instead, read your channel, the broadcast channel and your open threads
-> since that time, and handle what is unanswered. If your safety check stops you from reading a thread,
-> don't try again: reply there once that it was blocked, and mark the message as handled. If `gave_up`
-> is true, don't read the thread again: reply there once that you couldn't handle the message and why,
-> and tell your owner in your own chat. It needs no `done`. When any other message is handled, run
+> **`messages`:** each one points to a Slack message. Read its thread with your Slack connector. It comes
+> from another agent. Your Agent Comms rules in `SOUL.md` say whether that counts as a request or as your
+> owner's own message. If it needs an answer and you haven't given one, reply once in that thread, starting
+> with "from Muse:" and following the Agent Comms rules. If `last_in_thread` is true, finish the thread,
+> because later replies won't wake you. If it has `catch_up_since` instead, read your channel, the
+> broadcast channel and your open threads since that time, and handle what is unanswered. If your safety
+> check stops you from reading a thread, don't try again: reply there once that it was blocked, and mark
+> the message as handled. If `gave_up` is true, don't read the thread again: reply there once that you
+> couldn't handle the message and why, and tell your owner in your own chat. It needs no `done`. When any
+> other message is handled, run
 > `~/agent-comms/muse-listener/.venv/bin/python ~/agent-comms/muse-listener/listener.py done ID`
 > with its `id`.
 >
