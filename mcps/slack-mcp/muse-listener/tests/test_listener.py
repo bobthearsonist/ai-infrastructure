@@ -49,7 +49,7 @@ class RoutingTest(Case):
         self.send(ts="1.2", thread_ts="1.1", text="private words")
         self.assertEqual(self.store.due(time.time()), [{
             "id": "MUSE-1.2.json", "channel": "MUSE", "ts": "1.2", "thread_ts": "1.1",
-            "last_in_thread": False, "attempt": 1}])
+            "last_in_thread": False, "attempt": 1, "gave_up": False}])
         self.assertNotIn("private", next(self.store.started.glob("*.json")).read_text())
         self.assertEqual(self.acks, ["E1"])
 
@@ -106,9 +106,11 @@ class HandOverTest(Case):
     def test_an_unfinished_message_comes_back_until_the_limit(self):
         self.send()
         for attempt in range(1, MAX_ATTEMPTS + 1):
-            self.assertEqual([item["attempt"] for item in self.store.due(time.time())], [attempt])
+            self.assertEqual([(item["attempt"], item["gave_up"]) for item in self.store.due(time.time())],
+                             [(attempt, False)])
             self.assertEqual(self.due(), [])
             age(self.store.started / "MUSE-1.1.json", RETRY_AFTER + 1)
+        self.assertEqual([item["gave_up"] for item in self.store.due(time.time())], [True])
         self.assertEqual(self.due(), [])
         self.assertTrue((self.store.failed / "MUSE-1.1.json").exists())
 
@@ -208,7 +210,8 @@ class HookTest(unittest.TestCase):
     def run_hook(self, **environment):
         return subprocess.run([str(HERE / "hook.sh")], capture_output=True, text=True, check=True, env={
             "PATH": os.environ["PATH"], "HOME": str(self.home), "MUSE_LISTENER_HOME": str(self.home),
-            "HATCH_HOOK_RUNTIME": str(self.home / "runtime.sh"), "HATCH_HOOK_DRY_RUN": "0", **environment}).stdout.strip()
+            "HATCH_HOOK_RUNTIME": str(self.home / "runtime.sh"), "HATCH_HOOK_DRY_RUN": "0",
+            **environment}).stdout.strip()
 
     def test_starts_the_listener_silently(self):
         self.assertEqual(self.run_hook(), "SILENT {}")

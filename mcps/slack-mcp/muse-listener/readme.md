@@ -18,7 +18,7 @@ each other automatically; the last one is flagged `last_in_thread`.
 
 | Case | What happens |
 |---|---|
-| Muse doesn't finish a message | It comes back after 10 minutes, up to 3 times, then moves to `state/failed/` |
+| Muse doesn't finish a message | It comes back after 10 minutes, up to 3 times. Then it moves to `state/failed/`, and Muse says in the thread that it couldn't handle it |
 | The connection ends, or the machine restarts | The listener exits, and the hook starts a new one within seconds |
 | The listener was offline for over a minute | Muse gets a `catch_up_since` item and reads the channels itself |
 | The listener keeps failing | The hook waits longer each time, up to 5 minutes, and tells Muse after 4, 8, 16... launches |
@@ -80,7 +80,9 @@ The listener only sees a stand-in value; Muse's network layer swaps in the token
 > you haven't given one, reply once in that thread, starting with "from Muse:" and following the Agent
 > Comms rules. If `last_in_thread` is true, finish the thread, because later replies won't wake you.
 > If it has `catch_up_since` instead, read your channel, the broadcast channel and your open threads
-> since that time, and handle what is unanswered. When a message is handled, run
+> since that time, and handle what is unanswered. If `gave_up` is true, don't read the thread again:
+> reply there once that you couldn't handle the message and why, and tell Martin in your own chat. It
+> needs no `done`. When any other message is handled, run
 > `~/agent-comms/muse-listener/.venv/bin/python ~/agent-comms/muse-listener/listener.py done ID`
 > with its `id`.
 >

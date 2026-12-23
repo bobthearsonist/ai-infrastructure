@@ -24,6 +24,7 @@ MAX_WAKES_PER_THREAD = 10
 STEADY_AFTER = 60
 LONGEST_WAIT = 5 * 60
 TELL_MUSE_AFTER = 4
+LARGEST_LOG = 100_000
 KEEP = 30 * 24 * 3600
 
 
@@ -65,13 +66,14 @@ class Store:
         for path in overdue + files(self.new):
             item = json.loads(path.read_text(encoding="utf-8"))
             item["attempt"] += 1
-            target = self.started if item["attempt"] <= MAX_ATTEMPTS else self.failed
+            # Handed over once more when it fails, so that Muse can say so instead of staying silent.
+            item["gave_up"] = item["attempt"] > MAX_ATTEMPTS
+            target = self.failed if item["gave_up"] else self.started
             if not dry_run:
                 write(target / path.name, item)
                 if path.parent != target:
                     path.unlink()
-            if target is self.started:
-                items.append(item)
+            items.append(item)
         return items
 
     def finish(self, name):
@@ -138,7 +140,9 @@ class Store:
 
 def launch(home):
     """Start the listener so that it outlives this process."""
-    with open(home / "listener.log", "w", encoding="utf-8") as output:
+    log = home / "listener.log"
+    keep = log.exists() and log.stat().st_size < LARGEST_LOG
+    with open(log, "a" if keep else "w", encoding="utf-8") as output:
         try:
             subprocess.Popen([home / ".venv/bin/python", home / "listener.py", "listen"], cwd=home,
                              stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
