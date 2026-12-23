@@ -1,8 +1,10 @@
 {
   "mcpServers": {
     "slack": {
-      "command": "/opt/slack-mcp/slack-mcp-server",
+      "command": "/usr/local/bin/python3",
       "args": [
+        "/opt/slack-mcp/wake.py",
+        "/opt/slack-mcp/slack-mcp-server",
         "--transport",
         "stdio",
         "--enabled-tools",
