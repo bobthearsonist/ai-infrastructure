@@ -1,5 +1,4 @@
 config.json
-inbox/
-claimed/
-threads/
+listener.log
+state/
 .venv/
