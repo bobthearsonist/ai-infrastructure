@@ -1,8 +1,5 @@
 {
   "muse_channel": "C…",
-  "app_credential": "custom.muse-slack-app",
-  "bot_credential": "custom.muse-slack-bot",
-  "duet_channel": "C…",
-  "duet_task_id": "trig_…",
-  "duet_credential": "custom.duet-task"
+  "broadcast_channel": "C…",
+  "app_credential": "custom.muse-slack-app"
 }

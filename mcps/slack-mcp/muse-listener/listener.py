@@ -1,33 +1,37 @@
-"""Receive Slack messages over Socket Mode and save them for Muse's hook.
+"""Receive Slack messages over Socket Mode and save pointers to them for Muse's hook.
 
 Runs on Muse's own machine, using an outbound connection only.
 
-  listener.py                             receive messages (the service)
-  listener.py claim                       print new messages as JSON, or nothing (the hook)
-  listener.py post CHANNEL [THREAD_TS]    post stdin as Muse's bot
+  listener.py start       start the listener in the background, if it isn't running
+  listener.py done ID     mark a message as handled
+  listener.py listen      receive messages in the foreground
 """
+import fcntl
 import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from urllib.parse import urlparse
+
+from store import MAX_WAKES_PER_THREAD, Store
 
 HOME = pathlib.Path(__file__).resolve().parent
 CREDENTIAL_HELPER = "/opt/muse/skills/custom-connector-setup/bin"
 # Everything else with a subtype is an edit, delete, join or other housekeeping event.
 MESSAGE_SUBTYPES = {None, "bot_message", "file_share", "thread_broadcast"}
-FROM_MUSE = re.compile(r"[\s*_]*from muse\b", re.IGNORECASE)
-TS = re.compile(r"\d+\.\d+")
-# Muse and Duet both answer automatically, so an unlimited thread could run forever.
-MAX_WAKES_PER_THREAD = 5
+FROM_MUSE = re.compile(r"[\s*_>]*from muse\b", re.IGNORECASE)
+CHANNEL, TS = re.compile(r"[A-Z0-9]+"), re.compile(r"\d+\.\d+")
+# Slack resends an unacknowledged message within a minute; anything longer may be lost.
+RESENT_WITHIN = 60
+MAX_FAILURES = 5
 
 
 def log(*parts):
-    print(*parts, file=sys.stderr, flush=True)
+    print(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), *parts, file=sys.stderr, flush=True)
 
 
 def credential(name):
@@ -37,185 +41,153 @@ def credential(name):
     return dynamic_credential_entry(name)["surrogate"]
 
 
-def post_json(url, token, body, headers=None):
-    request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json", **(headers or {}),
-    })
-    with urllib.request.urlopen(request, timeout=20) as response:
-        return json.loads(response.read() or b"{}")
-
-
-class Inbox:
-    """One file per message: inbox/ until the hook claims it, then claimed/."""
-
-    def __init__(self, root):
-        self.new, self.claimed = pathlib.Path(root, "inbox"), pathlib.Path(root, "claimed")
-        for folder in (self.new, self.claimed):
-            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-
-    def add(self, event):
-        """Save a message; False if it was seen before."""
-        name = f"{event['channel']}-{event['ts']}.json"
-        if (self.new / name).exists() or (self.claimed / name).exists():
-            return False
-        partial = self.new / f".{name}"
-        with open(partial, "w", encoding="utf-8") as file:
-            json.dump({key: event.get(key) for key in ("channel", "ts", "thread_ts", "text")}, file)
-            file.flush()
-            os.fsync(file.fileno())
-        partial.rename(self.new / name)
-        return True
-
-    def claim(self):
-        messages = []
-        for path in sorted(self.new.glob("[!.]*.json"), key=lambda p: p.stat().st_mtime_ns):
-            messages.append(json.loads(path.read_text(encoding="utf-8")))
-            path.rename(self.claimed / path.name)
-        return messages
-
-
-class Threads:
-    """Muse's threads in Duet's channel: one file each, listing the messages that woke Duet."""
-
-    def __init__(self, root):
-        self.folder = pathlib.Path(root, "threads")
-        self.folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-
-    def has(self, thread_ts):
-        return bool(TS.fullmatch(thread_ts or "")) and (self.folder / thread_ts).exists()
-
-    def record(self, thread_ts, ts):
-        """Record a message; False if it was seen before or the thread is at its limit."""
-        path = self.folder / thread_ts
-        seen = path.read_text(encoding="utf-8").split() if path.exists() else []
-        if ts in seen:
-            return False
-        if len(seen) >= MAX_WAKES_PER_THREAD:
-            log("thread limit reached", thread_ts)
-            return False
-        with open(path, "a", encoding="utf-8") as file:
-            file.write(ts + "\n")
-        return True
-
-
 class Listener:
-    def __init__(self, config, inbox, threads, wake_duet=None):
-        self.config, self.inbox, self.threads, self.wake_duet = config, inbox, threads, wake_duet
+    def __init__(self, config, store):
+        self.inbox, self.broadcast, self.store = config["muse_channel"], config.get("broadcast_channel"), store
 
     def handle(self, envelope, acknowledge):
         """Process one envelope; returns False when Slack asks for a reconnect."""
         if envelope.get("type") == "disconnect":
             return False
         if envelope.get("type") == "events_api":
-            event = (envelope.get("payload") or {}).get("event") or {}
-            wake = self.route(event)
+            self.route((envelope.get("payload") or {}).get("event") or {})
             # Acknowledged only once saved, so a crash before this makes Slack resend.
             acknowledge(envelope["envelope_id"])
-            if wake:
-                self.wake_duet(event)
         return True
 
     def route(self, event):
-        """Save messages for Muse; returns True if Duet should be woken."""
+        channel, ts = event.get("channel") or "", event.get("ts") or ""
+        parent = event.get("thread_ts") or ts
         if (event.get("type") != "message" or event.get("subtype") not in MESSAGE_SUBTYPES
-                or not TS.fullmatch(event.get("ts") or "")):
-            return False
-        channel, from_muse = event.get("channel"), bool(FROM_MUSE.match(event.get("text") or ""))
-        if channel == self.config["muse_channel"] and not from_muse:
-            log("saved" if self.inbox.add(event) else "duplicate", event["ts"])
-        elif channel == self.config.get("duet_channel"):
-            thread = event.get("thread_ts") or event["ts"]
-            if from_muse and TS.fullmatch(thread):
-                # Other senders wake Duet themselves.
-                return self.threads.record(thread, event["ts"]) and self.wake_duet is not None
-            if self.threads.has(thread):
-                log("saved" if self.inbox.add(event) else "duplicate", event["ts"])
-        return False
+                or not CHANNEL.fullmatch(channel) or not TS.fullmatch(ts) or not TS.fullmatch(parent)):
+            return
+        thread, reply = f"{channel}-{parent}", parent != ts
+        if FROM_MUSE.match(event.get("text") or ""):
+            self.store.join(thread)
+            return
+        for_muse = (channel == self.inbox or (channel == self.broadcast and not reply)
+                    or (reply and self.store.joined(thread)))
+        if not for_muse:
+            return
+        item = {"channel": channel, "ts": ts, "thread_ts": parent}
+        if reply:
+            count = self.store.wakes(thread) + 1
+            if count > MAX_WAKES_PER_THREAD:
+                log("thread limit reached", thread)
+                return
+            item["last_in_thread"] = count == MAX_WAKES_PER_THREAD
+        if not self.store.add(f"{channel}-{ts}.json", item):
+            log("duplicate", ts)
+            return
+        log("saved", ts)
+        if reply:
+            self.store.count_wake(thread, ts)
 
 
-def duet_waker(task_id, credential_name):
-    def wake(event):
-        text = (f"channel: {event['channel']}\nts: {event['ts']}\n"
-                f"thread_ts: {event.get('thread_ts') or event['ts']}\ntext:\n{event.get('text') or ''}")
-        try:
-            post_json(f"https://api.anthropic.com/v1/claude_code/routines/{task_id}/fire",
-                      credential(credential_name), {"text": text[:65_000]},
-                      {"anthropic-version": "2023-06-01"})
-            log("woke Duet", event["ts"])
-        except urllib.error.HTTPError as error:
-            log("waking Duet failed", event["ts"], "HTTP", error.code)
-        except Exception as error:
-            log("waking Duet failed", event["ts"], type(error).__name__)
-    return wake
-
-
-def post(token, channel, thread_ts, text):
-    if not FROM_MUSE.match(text):
-        text = f"from Muse: {text}"
-    body = {"channel": channel, "text": text}
-    if thread_ts:
-        body["thread_ts"] = thread_ts
-    reply = post_json("https://slack.com/api/chat.postMessage", token, body)
-    if not reply.get("ok"):
-        sys.exit(f"Slack refused the post: {reply.get('error')}")
-    return reply["ts"]
-
-
-def connect(token):
+def open_connection(token):
     import websocket
-    reply = post_json("https://slack.com/api/apps.connections.open", token, {})
+    request = urllib.request.Request("https://slack.com/api/apps.connections.open", data=b"", headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        reply = json.loads(response.read())
     if not reply.get("ok"):
-        raise ConnectionError(f"Slack refused: {reply.get('error')}")
+        raise ConnectionError(reply.get("error"))
     options = {}
     proxy = urlparse(os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy") or "")
     if proxy.hostname:
         options = {"http_proxy_host": proxy.hostname, "http_proxy_port": proxy.port, "proxy_type": "http"}
         if proxy.username:
             options["http_proxy_auth"] = (proxy.username, proxy.password or "")
-    # Slack pings about every 10 seconds, so a silent minute means a dead connection.
+    # Slack pings every few seconds, so a silent minute means a dead connection.
     return websocket.create_connection(reply["url"], timeout=60, **options)
 
 
-def main():
-    config = json.loads((HOME / "config.json").read_text(encoding="utf-8"))
-    inbox = Inbox(HOME)
-    command, *arguments = sys.argv[1:] or ["listen"]
-    if command == "post":
-        channel, thread_ts = arguments[0], (arguments[1] if len(arguments) > 1 else None)
-        if channel not in (config["muse_channel"], config.get("duet_channel")):
-            sys.exit("post: only the configured channels are allowed")
-        print(post(credential(config["bot_credential"]), channel, thread_ts, sys.stdin.read().strip()))
-        return
-    if command == "claim":
-        messages = inbox.claim()
-        if messages:
-            print(json.dumps(messages))
-        return
-    if command != "listen":
-        sys.exit(f"unknown command: {command}")
+def receive(socket, listener, store, now=time.time):
+    """Handle messages until Slack asks for a reconnect."""
+    from websocket import ABNF
 
-    wake = None
-    if config.get("duet_task_id"):
-        wake = duet_waker(config["duet_task_id"], config["duet_credential"])
-    listener = Listener(config, inbox, Threads(HOME), wake)
-    delay = 1
+    def acknowledge(envelope_id):
+        socket.send(json.dumps({"envelope_id": envelope_id}))
+
+    offline = store.silent_for(now())
+    if offline is not None and offline > RESENT_WITHIN:
+        since = int(now() - offline)
+        store.add(f"catch-up-{since}.json", {"catch_up_since": since})
     while True:
-        socket = None
+        store.alive.touch()
+        opcode, frame = socket.recv_data_frame(control_frame=True)
+        if opcode == ABNF.OPCODE_CLOSE:
+            return
+        if opcode == ABNF.OPCODE_TEXT and not listener.handle(json.loads(frame.data), acknowledge):
+            return
+
+
+def only_instance(store):
+    """An open file that holds the lock until this process ends, or None if another process has it."""
+    lock = open(store.root / "lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        lock.close()
+        return None
+    return lock
+
+
+def listen(config, store):
+    lock = only_instance(store)
+    if not lock:
+        sys.exit("already running")
+    store.prune(time.time())
+    listener, failures = Listener(config, store), 0
+    # A restart picks up new proxy settings, so stop after a few failures and let the hook ask for one.
+    while failures < MAX_FAILURES:
+        socket, started = None, time.time()
         try:
-            socket = connect(credential(config["app_credential"]))
+            socket = open_connection(credential(config["app_credential"]))
             log("connected")
-            delay = 1
-            while listener.handle(json.loads(socket.recv() or "{}") or {"type": "disconnect"},
-                                  lambda id: socket.send(json.dumps({"envelope_id": id}))):
-                pass
+            receive(socket, listener, store)
+            log("reconnecting")
         except Exception as error:
-            # Only the type: messages can contain the connection URL, which holds a ticket.
-            log("disconnected", type(error).__name__)
-            delay = min(delay * 2, 60)
+            # Only the type: the message can contain the connection URL, which holds a ticket.
+            detail = error.args[0] if type(error) is ConnectionError and error.args else ""
+            log("disconnected", type(error).__name__, detail)
         finally:
             if socket:
                 socket.close()
-        time.sleep(delay)
+        failures = 0 if socket and time.time() - started > 60 else failures + 1
+        time.sleep(min(5 * 2 ** failures, 60) if failures else 1)
+    sys.exit("too many failures")
+
+
+def start(store):
+    lock = only_instance(store)
+    if not lock:
+        print("already running")
+        return
+    lock.close()
+    begun = time.time()
+    with open(HOME / "listener.log", "w", encoding="utf-8") as output:
+        process = subprocess.Popen([sys.executable, __file__, "listen"], cwd=HOME, stdin=subprocess.DEVNULL,
+                                   stdout=output, stderr=output, start_new_session=True)
+    while time.time() - begun < 45 and process.poll() is None:
+        if store.alive.exists() and store.alive.stat().st_mtime >= begun:
+            print("running")
+            return
+        time.sleep(0.5)
+    sys.exit("not connected yet:\n" + (HOME / "listener.log").read_text(encoding="utf-8")[-1000:])
+
+
+def main():
+    command, *arguments = sys.argv[1:] or [""]
+    store = Store(HOME / "state")
+    if command == "start":
+        start(store)
+    elif command == "done" and len(arguments) == 1:
+        print("done" if store.finish(arguments[0]) else "no such open message")
+    elif command == "listen":
+        listen(json.loads((HOME / "config.json").read_text(encoding="utf-8")), store)
+    else:
+        sys.exit(__doc__)
 
 
 if __name__ == "__main__":
