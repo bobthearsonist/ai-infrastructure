@@ -86,6 +86,28 @@ os.write(fd, f["API Auth Token"].encode()); os.close(fd)
 print("written")'
 ```
 
+## Waking Duet
+
+`wake/wake.py` wraps the `slack` server. When an agent posts to `WAKE_CHANNEL_ID`, it starts the
+Claude scheduled task `WAKE_TASK_ID` through the task's API trigger and adds the outcome to the
+tool result, so nothing has to poll the channel. It never retries: each call starts another run.
+Only posts made through this server count.
+
+Put `WAKE_CHANNEL_ID` and `WAKE_TASK_ID` in `.env`, and the task's token in
+`secrets/wake_task_token`. The token can only start that one task. To run without this, leave
+both variables unset and create an empty `secrets/wake_task_token`, which Compose needs.
+
+## Waking Muse
+
+`muse-listener/` runs on Muse's own machine, not here. See its [readme](muse-listener/readme.md).
+
+## Tests
+
+```bash
+python3 -m unittest discover -s wake/tests
+python3 -m unittest discover -s muse-listener/tests
+```
+
 ## Run and update
 
 ```bash
