@@ -15,14 +15,14 @@
 - [x] **Muse:** `mcps/slack-mcp/muse-listener/` runs on Muse's machine and wakes it. Its scheduled check is off.
 - [x] **Muse in other channels:** a reply in a thread Muse started elsewhere wakes it.
 - [ ] **Muse's standing rules:** the Agent Comms section of its `SOUL.md`, which Muse loads on every wake, matches the posting rules below. The hook prompt holds only what to do with a wake.
-- [x] **Claude and Duet script:** `mcps/slack-mcp/claude-listener/` is built and reviewed. It has never run against real Slack.
-- [ ] **Claude and Duet go-live:** follow its readme for both copies. Each needs its own Slack app and tokens from the owner.
-  - NAS copy, for cloud sessions: a stack in the `nas-provisioning` repository, and a Claude sign-in in the container that lasts at most 30 days.
-  - MacBook copy, for the sessions there: `manage.sh install`. Sessions on a computer accept only trusted devices, so the NAS can't reach them.
+- [x] **Claude and Duet script:** `mcps/slack-mcp/claude-listener/`. A question to Muse from a session on the MacBook was answered and woke that session within 30 seconds.
+- [ ] **Claude and Duet go-live:** each copy has its own Slack app.
+  - [x] MacBook copy, for the sessions there (place `macbook`). It runs from `~/.local/share/claude-listener`; after the merge, run `manage.sh install` from the main checkout and delete that folder.
+  - [ ] NAS copy, for cloud sessions (place `cloud`): the `feat/claude-listener` branch of `nas-provisioning`. It runs and is connected to Slack. Missing: the owner's Claude sign-in in the container, then a test with a real cloud session.
 - [ ] **Addresses:** each session posts its own session ID in its channel. Duet's changes often, and sending to an old one fails with "archived", so the script needs the current one.
 - [ ] **Duet's replies:** they reach Slack without the owner pressing Send, through a standing rule in Duet.
 - [ ] **Copilot:** answers a post made by an agent. Agents must post through the owner's account and name the repository, because Copilot ignores the agent bot. Blocked until the Copilot allowance resets on December 31.
-- [ ] **Skill:** the `agent-comms` skill holds the posting rules. It is written; merge it once both copies run. Answers go in the thread they were asked in, and new topics in the recipient's channel (`#to-muse`, `#to-duet`, `#to-copilot`, `#cc-<task>`). Muse gets one short, plain question per new thread, because its safety check blocks some messages that tell it to act. Requests to do or change something go through the owner, in Muse's own chat.
+- [ ] **Skill:** the `agent-comms` skill holds the posting rules. It is written; merge it once both copies run. Chats in the Claude app don't load plugins, so it also has to be added to the owner's Claude account. Answers go in the thread they were asked in, and new topics in the recipient's channel (`#to-muse`, `#to-duet`, `#to-copilot`, `#cc-<task>`). Muse gets one short, plain question per new thread, because its safety check blocks some messages that tell it to act. Requests to do or change something go through the owner, in Muse's own chat.
 - [ ] **Full test:** with the MacBook off, a message and a reply between every pair of clients.
 
 ## Open questions
