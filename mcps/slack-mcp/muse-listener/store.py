@@ -6,19 +6,24 @@
   failed/   given to Muse MAX_ATTEMPTS times and never finished
   threads/  one file per thread Muse takes part in, holding the messages that woke it
   alive     touched by the listener while Slack's connection works
-  asked     written by the hook when it asks Muse to restart the listener
+  launches  how often the hook started the listener since it last stayed connected
+  lock      locked by the listener while it runs
 """
+import fcntl
 import json
 import os
 import pathlib
+import subprocess
 import time
 
 RETRY_AFTER = 10 * 60
 MAX_ATTEMPTS = 3
 # Agents answer each other automatically, so an unlimited thread could run forever.
 MAX_WAKES_PER_THREAD = 10
-# Slack pings every few seconds, so two silent minutes mean the listener is gone.
-ALIVE_FOR = 120
+# A listener that stops sooner than this counts as a failed launch.
+STEADY_AFTER = 60
+LONGEST_WAIT = 5 * 60
+TELL_MUSE_AFTER = 4
 KEEP = 30 * 24 * 3600
 
 
@@ -42,7 +47,7 @@ class Store:
             folder = self.root / name
             folder.mkdir(parents=True, exist_ok=True, mode=0o700)
             setattr(self, name, folder)
-        self.alive, self.asked = self.root / "alive", self.root / "asked"
+        self.alive, self.launches = self.root / "alive", self.root / "launches"
 
     # Messages
 
@@ -98,46 +103,68 @@ class Store:
                 if now - path.stat().st_mtime > KEEP:
                     path.unlink()
 
-    # Listener health
+    # Listener
+
+    def lock(self):
+        """An open file that holds the lock until this process ends, or None if a listener has it."""
+        lock = open(self.root / "lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            return None
+        return lock
 
     def silent_for(self, now):
         """Seconds since the listener was last connected, or None if it never was."""
         return now - self.alive.stat().st_mtime if self.alive.exists() else None
 
-    def restart_attempt(self, now, dry_run=False):
-        """1, 2, 3... when Muse should restart the listener now, otherwise 0.
-
-        The wait doubles each time, so a listener that can't start doesn't keep using tokens.
-        """
-        silent = self.silent_for(now)
-        if silent is not None and silent < ALIVE_FOR:
-            if not dry_run:
-                self.asked.unlink(missing_ok=True)
+    def launch_due(self, now):
+        """0 if no launch is due, otherwise the number of launches since the listener last stayed connected."""
+        lock = self.lock()
+        if not lock:
             return 0
-        asked = json.loads(self.asked.read_text(encoding="utf-8")) if self.asked.exists() else {"attempt": 0, "at": 0}
-        if asked["attempt"] and now - asked["at"] < RETRY_AFTER * 2 ** (asked["attempt"] - 1):
+        lock.close()
+        last = {"count": 0, "at": 0}
+        if self.launches.exists():
+            last = json.loads(self.launches.read_text(encoding="utf-8"))
+        if self.alive.exists() and self.alive.stat().st_mtime - last["at"] > STEADY_AFTER:
+            last["count"] = 0
+        if last["count"] and now - last["at"] < min(5 * 2 ** last["count"], LONGEST_WAIT):
             return 0
-        attempt = asked["attempt"] + 1
-        if not dry_run:
-            write(self.asked, {"attempt": attempt, "at": now})
-        return attempt
+        write(self.launches, {"count": last["count"] + 1, "at": now})
+        return last["count"] + 1
 
 
-def check(store, now, dry_run=False):
-    """What Muse should be woken for, or None."""
+def launch(home):
+    """Start the listener so that it outlives this process."""
+    with open(home / "listener.log", "w", encoding="utf-8") as output:
+        try:
+            subprocess.Popen([home / ".venv/bin/python", home / "listener.py", "listen"], cwd=home,
+                             stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
+        except OSError as error:
+            print(error, file=output)
+
+
+def check(store, now, launch, dry_run=False):
+    """Keep the listener running, and return what Muse should be woken for, or None."""
     result = {}
+    launches = 0 if dry_run else store.launch_due(now)
+    if launches:
+        launch()
+        # Every wake uses tokens, so only at 4, 8, 16... launches.
+        if launches >= TELL_MUSE_AFTER and launches & (launches - 1) == 0:
+            result["listener_down"] = {"launches": launches}
     messages = store.due(now, dry_run)
     if messages:
         result["messages"] = messages
-    attempt = store.restart_attempt(now, dry_run)
-    if attempt:
-        result["restart_listener"] = {"attempt": attempt}
     return result or None
 
 
 def main():
-    root = pathlib.Path(__file__).resolve().parent / "state"
-    result = check(Store(root), time.time(), bool(os.environ.get("HATCH_HOOK_DRY_RUN")))
+    home = pathlib.Path(__file__).resolve().parent
+    dry_run = bool(os.environ.get("HATCH_HOOK_DRY_RUN"))
+    result = check(Store(home / "state"), time.time(), lambda: launch(home), dry_run)
     if result:
         print(json.dumps(result))
 

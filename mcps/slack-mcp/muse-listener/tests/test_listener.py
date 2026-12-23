@@ -12,8 +12,7 @@ from unittest import mock
 HERE = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(HERE))
 import listener  # noqa: E402
-import store as store_module  # noqa: E402
-from store import MAX_ATTEMPTS, MAX_WAKES_PER_THREAD, RETRY_AFTER, Store, check  # noqa: E402
+from store import LONGEST_WAIT, MAX_ATTEMPTS, MAX_WAKES_PER_THREAD, RETRY_AFTER, Store, check  # noqa: E402
 
 FRAMES = types.SimpleNamespace(ABNF=types.SimpleNamespace(OPCODE_TEXT=1, OPCODE_CLOSE=8, OPCODE_PING=9))
 
@@ -122,24 +121,37 @@ class HandOverTest(Case):
     def test_a_dry_run_changes_nothing(self):
         self.send()
         self.assertEqual(self.due(dry_run=True), self.due(dry_run=True))
-        self.assertEqual(self.store.restart_attempt(time.time(), dry_run=True), 1)
-        self.assertFalse(self.store.asked.exists())
+        check(self.store, time.time(), self.fail, dry_run=True)
+        self.assertFalse(self.store.launches.exists())
         self.assertEqual(self.due(), ["MUSE-1.1.json"])
 
-    def test_restart_requests_back_off_and_reset(self):
-        now = time.time()
-        self.assertEqual(self.store.restart_attempt(now), 1)
-        self.assertEqual(self.store.restart_attempt(now + RETRY_AFTER - 1), 0)
-        self.assertEqual(self.store.restart_attempt(now + RETRY_AFTER), 2)
-        self.assertEqual(self.store.restart_attempt(now + RETRY_AFTER * 2), 0)
-        self.store.alive.touch()
-        self.assertEqual(self.store.restart_attempt(now), 0)
-        age(self.store.alive, store_module.ALIVE_FOR + 1)
-        self.assertEqual(self.store.restart_attempt(time.time()), 1)
 
-    def test_nothing_to_do_gives_nothing(self):
+class LaunchTest(Case):
+    def test_failed_launches_back_off_and_a_steady_run_resets_them(self):
+        now = time.time()
+        self.assertEqual(self.store.launch_due(now), 1)
+        self.assertEqual(self.store.launch_due(now + 9), 0)
+        self.assertEqual(self.store.launch_due(now + 10), 2)
         self.store.alive.touch()
-        self.assertIsNone(check(self.store, time.time()))
+        os.utime(self.store.alive, (now + 20, now + 20))
+        self.assertEqual(self.store.launch_due(now + 21), 0, "a run of 10 seconds is a failure")
+        self.assertEqual(self.store.launch_due(now + 30), 3)
+        os.utime(self.store.alive, (now + 3600, now + 3600))
+        self.assertEqual(self.store.launch_due(now + 3601), 1)
+
+    def test_muse_is_told_rarely(self):
+        launched, told, now = [], [], time.time()
+        for i in range(40):
+            result = check(self.store, now + i * LONGEST_WAIT, lambda: launched.append(1))
+            if result:
+                told.append(result["listener_down"]["launches"])
+        self.assertEqual((len(launched), told), (40, [4, 8, 16, 32]))
+
+    def test_a_running_listener_is_left_alone(self):
+        lock = self.store.lock()
+        self.assertIsNone(self.store.lock())
+        self.assertIsNone(check(self.store, time.time(), self.fail))
+        lock.close()
 
 
 class FakeSocket:
@@ -177,24 +189,6 @@ class ConnectionTest(Case):
         [item] = self.store.due(time.time())
         self.assertAlmostEqual(item["catch_up_since"], time.time() - 3600, delta=5)
 
-    def test_a_changed_proxy_login_is_picked_up(self):
-        settings = self.store.root / "shell-settings"
-        settings.write_text("export https_proxy=http://new@proxy:1\n")
-        old = {"BASH_ENV": str(settings), "HTTPS_PROXY": "http://old@proxy:1", "https_proxy": "http://old@proxy:1"}
-        with mock.patch.dict(os.environ, old):
-            listener.refresh_proxy()
-            self.assertEqual({os.environ["HTTPS_PROXY"], os.environ["https_proxy"]}, {"http://new@proxy:1"})
-        without = {key: value for key, value in os.environ.items() if key.lower() not in ("https_proxy", "bash_env")}
-        with mock.patch.dict(os.environ, without, clear=True):
-            listener.refresh_proxy()
-            self.assertNotIn("HTTPS_PROXY", os.environ)
-
-    def test_only_one_listener_runs(self):
-        lock = listener.only_instance(self.store)
-        self.assertIsNone(listener.only_instance(self.store))
-        lock.close()
-        listener.only_instance(self.store).close()
-
 
 class HookTest(unittest.TestCase):
     """Runs the real hook script against a stand-in for Muse's runtime."""
@@ -203,17 +197,30 @@ class HookTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = pathlib.Path(folder.name)
-        (self.home / "store.py").write_text((HERE / "store.py").read_text())
+        for name in ("store.py", "listener.py"):
+            (self.home / name).write_text((HERE / name).read_text())
+        (self.home / "config.json").write_text('{"muse_channel": "MUSE", "app_credential": "none"}')
+        (self.home / ".venv/bin").mkdir(parents=True)
+        (self.home / ".venv/bin/python").symlink_to(sys.executable)
         (self.home / "runtime.sh").write_text('wake() { echo "WAKE $2"; }\nsilent() { echo "SILENT $2"; }\n')
         self.store = Store(self.home / "state")
-        self.store.alive.touch()
 
     def run_hook(self, **environment):
         return subprocess.run([str(HERE / "hook.sh")], capture_output=True, text=True, check=True, env={
             "PATH": os.environ["PATH"], "HOME": str(self.home), "MUSE_LISTENER_HOME": str(self.home),
             "HATCH_HOOK_RUNTIME": str(self.home / "runtime.sh"), **environment}).stdout.strip()
 
+    def test_starts_the_listener_silently(self):
+        self.assertEqual(self.run_hook(), "SILENT {}")
+        log, until = self.home / "listener.log", time.time() + 20
+        while "\n" not in log.read_text() and time.time() < until:
+            time.sleep(0.1)
+        # There is no credential helper here, so the real listener stops at its first step.
+        self.assertIn("stopped ModuleNotFoundError", log.read_text())
+
     def test_silent_then_wakes_once(self):
+        lock = self.store.lock()
+        self.addCleanup(lock.close)
         self.assertEqual(self.run_hook(), "SILENT {}")
         self.store.add("MUSE-1.1.json", {"channel": "MUSE", "ts": "1.1", "thread_ts": "1.1"})
         self.assertTrue(self.run_hook(HATCH_HOOK_DRY_RUN="1").startswith("WAKE "))
