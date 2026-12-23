@@ -166,9 +166,8 @@ not in the terminal. On a computer, a sign-in several days old was tested and wo
 Without options it signs in with a Claude subscription, which cloud sessions need. `--console` uses API
 billing instead, `--email` fills in the address, and `--sso` signs in through your organization.
 
-**Not tried yet:** pasting the code in this container. The steps come from Claude Code's
-[page on signing in from containers](https://code.claude.com/docs/en/troubleshoot-install); `--help` doesn't
-mention the code.
+A cloud session in auto mode can still be refused when it posts in Slack ("Unsanctioned Communication"),
+even though a message can wake it. The user has to tell that session it may post.
 
 ## Updating
 
