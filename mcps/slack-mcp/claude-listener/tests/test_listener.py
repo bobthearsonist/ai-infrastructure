@@ -96,6 +96,8 @@ class FakeSlack(Slack):
         return self.page("messages", items, cursor)
 
     def chat_postMessage(self, channel, text, thread_ts=None):
+        if not self.channels[channel].get("is_member"):
+            raise SlackError("not_in_channel")
         self.post(channel, text, thread_ts, bot_profile={"name": "claude-listener"})
         return {}
 
@@ -122,17 +124,17 @@ class Case(unittest.TestCase):
                               ("CMUSE", "to-muse"), ("CALL", "all-agents"), ("COWNER", "owner")):
             self.slack.add_channel(channel, name)
         self.acks, self.woken, self.outcomes, self.sign_ins = [], [], {}, 0
+        self.signed_in = SignIn(True, datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=900))
         self.open()
 
     def open(self):
         """A new process: only what is on disk survives."""
         self.state = state.State(self.folder / "state.db", now=self.clock)
         self.addCleanup(self.state.close)
-        signed_in = SignIn(True, datetime.fromtimestamp(NOW, timezone.utc) + timedelta(days=900))
 
         def sign_in():
             self.sign_ins += 1
-            return signed_in
+            return self.signed_in
 
         worker = functools.partial(Worker, send=self.deliver, sign_in=sign_in, now=self.clock)
         self.listener = listener.Listener(CONFIG, self.state, self.slack, self.folder, worker, now=self.clock)
@@ -999,6 +1001,13 @@ class SecondThreadTest(Case):
         self.clock.time += DAY + 1
         self.listener.work_once()
         self.assertEqual(self.sign_ins, 2)
+
+    def test_a_first_start_without_a_sign_in_tells_the_owner(self):
+        self.signed_in = SignIn(False, None)
+        self.listener.work_once()  # the second thread is running before Slack answers
+        self.connect()
+        self.assertEqual([notice["channel"] for notice in self.notices()], [CONFIG["notice_channel"]])
+        self.assertEqual(self.listener.worker.state.get("told signed_out"), True)
 
 
 class ProcessTest(Case):
