@@ -2,16 +2,13 @@
 
 Runs on Muse's own machine, using an outbound connection only.
 
-  listener.py start       start the listener in the background, if it isn't running
+  listener.py listen      receive messages until the connection ends; the hook starts this
   listener.py done ID     mark a message as handled
-  listener.py listen      receive messages in the foreground
 """
-import fcntl
 import json
 import os
 import pathlib
 import re
-import subprocess
 import sys
 import time
 import urllib.request
@@ -27,7 +24,6 @@ FROM_MUSE = re.compile(r"[\s*_>]*from muse\b", re.IGNORECASE)
 CHANNEL, TS = re.compile(r"[A-Z0-9]+"), re.compile(r"\d+\.\d+")
 # Slack resends an unacknowledged message within a minute; anything longer may be lost.
 RESENT_WITHIN = 60
-MAX_FAILURES = 5
 
 
 def log(*parts):
@@ -46,7 +42,7 @@ class Listener:
         self.inbox, self.broadcast, self.store = config["muse_channel"], config.get("broadcast_channel"), store
 
     def handle(self, envelope, acknowledge):
-        """Process one envelope; returns False when Slack asks for a reconnect."""
+        """Process one envelope; returns False when Slack is about to close the connection."""
         if envelope.get("type") == "disconnect":
             return False
         if envelope.get("type") == "events_api":
@@ -84,14 +80,6 @@ class Listener:
             self.store.count_wake(thread, ts)
 
 
-def refresh_proxy():
-    """Muse's proxy login changes while this process runs. A new shell gets the current one."""
-    shell = subprocess.run(["bash", "-c", 'printf %s "${https_proxy:-$HTTPS_PROXY}"'],
-                           capture_output=True, text=True, timeout=10)
-    if shell.stdout:
-        os.environ["HTTPS_PROXY"] = os.environ["https_proxy"] = shell.stdout
-
-
 def open_connection(token):
     import websocket
     request = urllib.request.Request("https://slack.com/api/apps.connections.open", data=b"", headers={
@@ -111,7 +99,7 @@ def open_connection(token):
 
 
 def receive(socket, listener, store, now=time.time):
-    """Handle messages until Slack asks for a reconnect."""
+    """Handle messages until Slack closes the connection."""
     from websocket import ABNF
 
     def acknowledge(envelope_id):
@@ -130,68 +118,35 @@ def receive(socket, listener, store, now=time.time):
             return
 
 
-def only_instance(store):
-    """An open file that holds the lock until this process ends, or None if another process has it."""
-    lock = open(store.root / "lock", "w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock.close()
-        return None
-    return lock
-
-
 def listen(config, store):
-    lock = only_instance(store)
+    """Hold one connection, then exit.
+
+    Muse's proxy login changes over time and a running process keeps the one it started with,
+    so every connection gets a new process.
+    """
+    lock = store.lock()
     if not lock:
         sys.exit("already running")
     store.prune(time.time())
-    listener, failures = Listener(config, store), 0
-    # A restart gets a fresh environment, so stop after a few failures and let the hook ask for one.
-    while failures < MAX_FAILURES:
-        socket, started = None, time.time()
-        try:
-            refresh_proxy()
-            socket = open_connection(credential(config["app_credential"]))
-            log("connected")
-            receive(socket, listener, store)
-            log("reconnecting")
-        except Exception as error:
-            # Only the type: the message can contain the connection URL, which holds a ticket.
-            detail = error.args[0] if type(error) is ConnectionError and error.args else ""
-            log("disconnected", type(error).__name__, detail)
-        finally:
-            if socket:
-                socket.close()
-        failures = 0 if socket and time.time() - started > 60 else failures + 1
-        time.sleep(min(5 * 2 ** failures, 60) if failures else 1)
-    sys.exit("too many failures")
-
-
-def start(store):
-    lock = only_instance(store)
-    if not lock:
-        print("already running")
-        return
-    lock.close()
-    begun = time.time()
-    with open(HOME / "listener.log", "w", encoding="utf-8") as output:
-        process = subprocess.Popen([sys.executable, __file__, "listen"], cwd=HOME, stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=output, start_new_session=True)
-    while time.time() - begun < 45 and process.poll() is None:
-        if store.alive.exists() and store.alive.stat().st_mtime >= begun:
-            print("running")
-            return
-        time.sleep(0.5)
-    sys.exit("not connected yet:\n" + (HOME / "listener.log").read_text(encoding="utf-8")[-1000:])
+    socket = None
+    try:
+        socket = open_connection(credential(config["app_credential"]))
+        log("connected")
+        receive(socket, Listener(config, store), store)
+        log("closed by Slack")
+    except Exception as error:
+        # Only the type: the message can contain the connection URL, which holds a ticket.
+        detail = error.args[0] if type(error) is ConnectionError and error.args else ""
+        log("stopped", type(error).__name__, detail)
+    finally:
+        if socket:
+            socket.close()
 
 
 def main():
     command, *arguments = sys.argv[1:] or [""]
     store = Store(HOME / "state")
-    if command == "start":
-        start(store)
-    elif command == "done" and len(arguments) == 1:
+    if command == "done" and len(arguments) == 1:
         print("done" if store.finish(arguments[0]) else "no such open message")
     elif command == "listen":
         listen(json.loads((HOME / "config.json").read_text(encoding="utf-8")), store)
