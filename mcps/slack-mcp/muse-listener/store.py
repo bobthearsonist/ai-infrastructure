@@ -163,7 +163,8 @@ def check(store, now, launch, dry_run=False):
 
 def main():
     home = pathlib.Path(__file__).resolve().parent
-    dry_run = bool(os.environ.get("HATCH_HOOK_DRY_RUN"))
+    # Muse sets this to "0" on live runs.
+    dry_run = os.environ.get("HATCH_HOOK_DRY_RUN") == "1"
     result = check(Store(home / "state"), time.time(), lambda: launch(home), dry_run)
     if result:
         print(json.dumps(result))

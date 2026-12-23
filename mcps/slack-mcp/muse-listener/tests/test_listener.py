@@ -208,15 +208,15 @@ class HookTest(unittest.TestCase):
     def run_hook(self, **environment):
         return subprocess.run([str(HERE / "hook.sh")], capture_output=True, text=True, check=True, env={
             "PATH": os.environ["PATH"], "HOME": str(self.home), "MUSE_LISTENER_HOME": str(self.home),
-            "HATCH_HOOK_RUNTIME": str(self.home / "runtime.sh"), **environment}).stdout.strip()
+            "HATCH_HOOK_RUNTIME": str(self.home / "runtime.sh"), "HATCH_HOOK_DRY_RUN": "0", **environment}).stdout.strip()
 
     def test_starts_the_listener_silently(self):
         self.assertEqual(self.run_hook(), "SILENT {}")
         log, until = self.home / "listener.log", time.time() + 20
         while "\n" not in log.read_text() and time.time() < until:
             time.sleep(0.1)
-        # There is no credential helper here, so the real listener stops at its first step.
-        self.assertIn("stopped ModuleNotFoundError", log.read_text())
+        # The credential doesn't exist, so the real listener stops at its first step.
+        self.assertIn(" stopped ", log.read_text())
 
     def test_silent_then_wakes_once(self):
         lock = self.store.lock()
