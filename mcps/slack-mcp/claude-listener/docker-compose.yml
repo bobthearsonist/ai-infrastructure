@@ -1,0 +1,71 @@
+name: claude-listener
+
+services:
+  claude-listener:
+    build:
+      context: .
+      args:
+        # The user that owns the two token files on the host.
+        UID: ${LISTENER_UID:-1000}
+        GID: ${LISTENER_GID:-1000}
+    # Pins live in the Dockerfile, package-lock.json and requirements.txt.
+    image: claude-listener:local
+    platform: linux/amd64
+    container_name: claude-listener
+    # Not unless-stopped: Synology stops containers cleanly when it shuts down, which counts as
+    # a manual stop, so they would stay down after a reboot.
+    restart: always
+    init: true
+    environment:
+      CONFIG_FILE: /etc/claude-listener/config.json
+      STATE_DIR: /state
+      SLACK_APP_TOKEN_FILE: /run/secrets/slack_app_token
+      SLACK_BOT_TOKEN_FILE: /run/secrets/slack_bot_token
+      CLAUDE_BIN: /usr/local/bin/claude
+    secrets:
+      - slack_app_token
+      - slack_bot_token
+    volumes:
+      # Claude's sign-in. Deleting this volume signs it out.
+      - home:/home/listener
+      - state:/state
+      - type: bind
+        source: ./config.json
+        target: /etc/claude-listener/config.json
+        read_only: true
+        # Fail if the file is missing, instead of creating a folder with its name.
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # No pids_limit: Synology's kernel has no pids cgroup and ignores it.
+    mem_limit: 768m
+    memswap_limit: 768m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      # The listener touches this file for every frame it gets, and Slack pings every few
+      # seconds, so a fresh file proves the connection without calling Slack.
+      test: ["CMD-SHELL", "test -n \"$$(find /state/alive -mmin -3)\""]
+      interval: 60s
+      timeout: 10s
+      retries: 2
+      start_period: 60s
+
+secrets:
+  slack_app_token:
+    file: ./secrets/slack_app_token
+  slack_bot_token:
+    file: ./secrets/slack_bot_token
+
+volumes:
+  home:
+  state:

@@ -1,0 +1,29 @@
+# Each copy of the listener needs its own Slack app, because Slack gives each message to only one
+# of an app's connections. So give each app its own name: replace "nas" in both names below.
+#
+# The app-level token isn't part of a manifest: create it afterwards, with the scope
+# connections:write.
+display_information:
+  name: claude-listener-nas
+  description: Wakes Claude sessions when an agent messages them
+features:
+  bot_user:
+    display_name: claude-listener-nas
+oauth_config:
+  scopes:
+    bot:
+      - channels:history
+      - channels:read
+      - channels:join
+      - chat:write
+settings:
+  event_subscriptions:
+    bot_events:
+      - message.channels
+      - channel_created
+      - channel_archive
+      - channel_rename
+  socket_mode_enabled: true
+  org_deploy_enabled: false
+  # A rotating token expires after 12 hours, and nothing here renews it.
+  token_rotation_enabled: false
