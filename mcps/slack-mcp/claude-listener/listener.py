@@ -356,7 +356,7 @@ class Listener:
     def read_channel(self, channel, since):
         """Learn the channel's address, and save its messages and replies since then."""
         # The very first time, an address can be anywhere in the history.
-        oldest = f"{since - LOOK_BACK if self.state.get('learned') else 0:.6f}"
+        oldest = f"{since - LOOK_BACK:.6f}" if self.state.get("learned") else "0"  # Slack refuses 0.000000
         for item in self.slack.pages("conversations.history", "messages", channel=channel, oldest=oldest):
             found = [item]
             # History holds only the first message of a thread, with the time of its latest reply.

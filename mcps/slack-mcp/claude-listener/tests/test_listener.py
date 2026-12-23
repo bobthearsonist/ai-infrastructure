@@ -77,6 +77,8 @@ class FakeSlack(Slack):
         return {}
 
     def conversations_history(self, channel, oldest, limit, cursor=""):
+        if oldest == "0.000000":  # as Slack does, though it takes "0"
+            raise SlackError("invalid_ts_oldest")
         items = []
         for item in reversed(self.messages[channel]):
             replies = [each for each in self.messages[channel] if each.get("thread_ts") == item["ts"]]
