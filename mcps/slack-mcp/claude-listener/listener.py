@@ -4,10 +4,13 @@ Runs until stopped, using outbound connections only. The receiving thread saves 
 and acknowledges them. The second thread does everything that can take long: it reads the messages from
 Slack, catches up after a gap, joins channels and runs `claude`.
 """
+import fcntl
+import itertools
 import json
 import os
 import pathlib
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -16,26 +19,37 @@ import urllib.request
 
 from delivery import Worker
 from routing import SERVICE, Message, announcement, inbox_of, recipients, signature
-from state import State, log
+from state import LONGEST_SIGNATURE, State, log
 
 # Everything else with a subtype is an edit, delete, join or other housekeeping event.
 MESSAGE_SUBTYPES = {None, "bot_message", "file_share", "thread_broadcast"}
 CHANNEL_EVENTS = {"channel_created", "channel_archive", "channel_rename"}
 CHANNEL, TS = re.compile(r"[A-Z0-9]+"), re.compile(r"\d+\.\d+")
 GONE = {"channel_not_found", "is_archived", "not_in_channel", "thread_not_found"}
+# About the app and not about one channel or thread, so everything waits until a person has repaired it.
+REFUSED = {"account_inactive", "invalid_auth", "missing_scope", "not_authed", "token_expired",
+           "token_revoked"}
 
-MINUTE, DAY = 60, 24 * 3600
+MINUTE, HOUR, DAY = 60, 3600, 24 * 3600
 # Catching up starts a little early, because messages can arrive out of order.
 OVERLAP = 10 * MINUTE
 # How old the first message of a thread can be for a catch-up to find new replies in it.
 LOOK_BACK = 30 * DAY
 LONGEST_PAUSE = MINUTE
+# A day, for each channel. Senders choose their own signature, so a limit for each isn't enough.
+MAX_MISSING_ADDRESS_NOTICES = 10
 PAGE = 200
 ATTEMPTS = 5
+# Enough of an earlier message to find its signature, so that a long thread fits in memory.
+SIGNED = 250
 
 
 class SlackError(Exception):
     """Slack answered with an error code, which is this exception's text."""
+
+
+class RateLimited(ConnectionError):
+    """Slack kept asking to wait. That is about a method, so other channels and threads fail as well."""
 
 
 def reason(error):
@@ -65,7 +79,7 @@ class Slack:
                 if not reply.get("ok"):
                     raise SlackError(reply.get("error"))
                 return reply
-        raise ConnectionError("rate limited")
+        raise RateLimited
 
     def pages(self, method, key, **arguments):
         """The items of every page. Slack can return short pages, so only the cursor marks the end."""
@@ -79,11 +93,10 @@ class Slack:
     def thread(self, channel, ts, **arguments):
         """The messages of a thread, oldest first; just the one for a message without replies."""
         try:
-            return list(self.pages("conversations.replies", "messages", channel=channel, ts=ts, **arguments))
+            yield from self.pages("conversations.replies", "messages", channel=channel, ts=ts, **arguments)
         except SlackError as error:
-            if str(error) in GONE:
-                return []
-            raise
+            if str(error) not in GONE:
+                raise
 
 
 def is_message(item):
@@ -91,7 +104,8 @@ def is_message(item):
 
 
 def to_message(channel, name, item):
-    posted_by = (item.get("bot_profile") or {}).get("name") or item.get("username") or ""
+    # Not `username`, which the sender can choose for each message.
+    posted_by = (item.get("bot_profile") or {}).get("name") or item.get("user") or item.get("bot_id") or ""
     return Message(channel, name, item["ts"], item.get("thread_ts") or item["ts"], item.get("text") or "",
                    posted_by)
 
@@ -101,7 +115,9 @@ class Listener:
 
     def __init__(self, config, state, slack, folder, worker=Worker, now=time.time, sleep=time.sleep):
         self.config, self.state, self.slack, self.now, self.sleep = config, state, slack, now, sleep
-        self.worker = worker(state, config["place"].lower(), self.notify, self.owner_notice)
+        self.place = config["place"].lower()
+        self.places = [place.lower() for place in config.get("places", ())]
+        self.worker = worker(state, self.place, self.notify, self.owner_notice)
         self.alive, self.last_frame = pathlib.Path(folder) / "alive", 0
         self.missed = False  # an event couldn't be saved
         self.switched_off = False  # Socket Mode, in the settings of the Slack app
@@ -109,6 +125,9 @@ class Listener:
         self.wake, self.gap, self.channels_changed = threading.Event(), threading.Event(), threading.Event()
         self.names = json.loads(state.get("channels") or "{}")  # channel ID -> name
         self.to_read = {}  # channel ID -> read its messages since
+        self.unreadable = {}  # channel ID -> since when reading it fails
+        self.unroutable = {}  # thread -> [when routing it first failed, and last]
+        self.refused = set()  # steps that failed because Slack refuses the app
 
     # Receiving
 
@@ -144,7 +163,8 @@ class Listener:
                 if opcode == ABNF.OPCODE_TEXT and not self.handle(json.loads(frame.data), acknowledge):
                     return
                 self.last_frame = self.now()
-                self.alive.touch()  # the container's health check looks at its age
+                if not self.refused:
+                    self.alive.touch()  # the container's health check looks at its age
         finally:
             socket.close()
 
@@ -197,12 +217,20 @@ class Listener:
         """Remember a message until it is routed. Its text stays in Slack and is read from there."""
         with self.lock:
             waiting = self.waiting()
-            if [channel, ts] not in [entry[:2] for entry in waiting]:
+            if [channel, ts] not in [entry[:2] for entry in waiting] + self.routed():
                 self.state.set("waiting", json.dumps([*waiting, [channel, ts, thread_ts, self.now()]]))
         self.state.saw(ts)
 
-    def forget(self, channel, timestamps):
+    def routed(self):
+        """Messages routed so recently that the next catch-up reads them again."""
+        return json.loads(self.state.get("routed") or "[]")
+
+    def forget(self, channel, timestamps, routed):
+        oldest = float(self.state.last_seen() or 0) - OVERLAP
         with self.lock:
+            self.state.set("routed", json.dumps(
+                [entry for entry in self.routed() if float(entry[1]) >= oldest]
+                + [[channel, ts] for ts in timestamps if ts in routed]))
             self.state.set("waiting", json.dumps(
                 [entry for entry in self.waiting() if entry[0] != channel or entry[1] not in timestamps]))
 
@@ -222,22 +250,40 @@ class Listener:
     # The second thread
 
     def work(self):
-        while True:
-            self.wake.wait(self.work_once())
-            self.wake.clear()
+        try:
+            while True:
+                self.wake.wait(self.work_once())
+                self.wake.clear()
+        except BaseException as error:
+            log("the second thread ended", reason(error))
+        finally:
+            os._exit(1)  # without this thread nothing is routed; Docker or launchd starts it again
 
     def work_once(self):
         """Do everything that is due; returns how many seconds the next time can wait."""
         for step in (self.update_channels, self.catch_up, self.route_waiting, self.worker.check_sign_in):
             self.attempt(step)
-        due = self.attempt(self.worker.run_due)
+        due = self.attempt(self.deliver)
         return MINUTE if due is None else min(max(due - self.now(), 1), MINUTE)
 
     def attempt(self, step):
         try:
-            return step()
+            result = step()
         except Exception as error:
+            if str(error) in REFUSED:
+                self.refused.add(step.__name__)
             log(step.__name__, "failed", reason(error))
+            return None
+        self.refused.discard(step.__name__)
+        return result
+
+    def up_to_date(self):
+        """Whether every address announced so far is known. Until then, an old one could be used."""
+        return bool(self.last_frame and not self.channels_changed.is_set() and not self.to_read
+                    and not self.state.get("catch_up_from"))
+
+    def deliver(self):
+        return self.worker.run_due() if self.up_to_date() else None
 
     def update_channels(self):
         """Join new channels, and keep the addresses in step with renamed and archived ones."""
@@ -289,10 +335,17 @@ class Listener:
         for channel, since in list(self.to_read.items()):
             try:
                 self.read_channel(channel, since)
-            except SlackError as error:
-                if str(error) not in GONE:
+            except (SlackError, OSError) as error:
+                if (str(error) in REFUSED or isinstance(error, RateLimited)
+                        or isinstance(error, OSError) and self.now() - self.last_frame > MINUTE):
                     raise
+                if str(error) not in GONE:
+                    failing = self.now() - self.unreadable.setdefault(channel, self.now())
+                    if failing < HOUR:
+                        raise
                 log("could not read", channel, reason(error))
+            else:
+                self.unreadable.pop(channel, None)
             del self.to_read[channel]
         self.state.set("learned", True)
         with self.lock:
@@ -308,7 +361,7 @@ class Listener:
             found = [item]
             # History holds only the first message of a thread, with the time of its latest reply.
             if item.get("reply_count") and float(item.get("latest_reply") or self.now()) > since:
-                found += self.slack.thread(channel, item["ts"], oldest=f"{since:.6f}")
+                found = itertools.chain(found, self.slack.thread(channel, item["ts"], oldest=f"{since:.6f}"))
             for each in filter(is_message, found):
                 self.learn(to_message(channel, self.names[channel], each))
                 if float(each["ts"]) > since:
@@ -316,9 +369,8 @@ class Listener:
 
     def route_waiting(self):
         """Route the saved messages, oldest first. Each stays saved until that has worked."""
-        if (not self.last_frame or self.channels_changed.is_set() or self.to_read
-                or self.state.get("catch_up_from")):
-            return  # an address announced during the gap may still be unknown
+        if not self.up_to_date():
+            return
         threads = {}
         for channel, ts, thread_ts, saved_at in sorted(self.waiting(), key=lambda entry: float(entry[1])):
             threads.setdefault((channel, thread_ts), {})[ts] = saved_at
@@ -326,38 +378,54 @@ class Listener:
             try:
                 # Slack may list a message slightly after its event; one that stays missing was deleted.
                 routed, patience = self.route_thread(channel, thread_ts, saved), MINUTE
-            except OSError:
-                raise  # Slack can't be reached, so the other threads have to wait too
             except Exception as error:
+                silent = self.now() - self.last_frame > MINUTE
+                if (str(error) in REFUSED or isinstance(error, RateLimited)
+                        or isinstance(error, OSError) and silent):
+                    raise  # not about this thread, so all of them wait, however long it takes
                 log("could not route", channel, *saved, reason(error))
                 routed, patience = (), MINUTE if str(error) in GONE else DAY
+                if patience == DAY:
+                    times = self.unroutable.setdefault(thread_ts, [self.now(), self.now()])
+                    if self.now() - times[1] > HOUR:
+                        times[0] = self.now()  # asleep or offline since
+                    times[1] = self.now()
+                    saved = dict.fromkeys(saved, times[0])
+            else:
+                self.unroutable.pop(thread_ts, None)
             done = [ts for ts, saved_at in saved.items() if ts in routed or self.now() - saved_at > patience]
             for ts in done:
                 if ts not in routed:
                     log("gave up on", channel, ts)
-            self.forget(channel, done)
+            self.forget(channel, done, routed)
 
     def route_thread(self, channel, thread_ts, wanted):
         """Route the wanted messages of a thread; returns the timestamps of those that were there."""
         name = self.names.get(channel)
         if not name:
             name = self.slack.call("conversations.info", channel=channel)["channel"]["name"]
-        routed, earlier = set(), []
+        found, earlier = [], []
         for item in self.slack.thread(channel, thread_ts):
             message = to_message(channel, name, item)
             if message.ts in wanted:
-                self.route(message, earlier)
-                routed.add(message.ts)
-            earlier.append(message.text)
-        return routed
+                found.append((message, list(earlier)))
+                if len(found) == len(wanted):
+                    break
+            earlier.append(message.text[:SIGNED])
+        for message, before in found:
+            self.route(message, before)
+        return {message.ts for message, _ in found}
 
     def route(self, message, earlier):
         # A notice outside a thread is for the owner, even in the broadcast channel.
         if self.learn(message) or (message.is_notice and not message.is_reply):
             return
         for inbox in recipients(message, earlier, self.state.inboxes(), self.config["broadcast_channel"]):
-            if self.state.queue(message, inbox):
+            result = self.state.queue(message, inbox)
+            if result == "queued":
                 log("queued", inbox, message.channel, message.ts)
+            elif result == "thread limit":
+                self.report_limit(message, inbox)
         self.report_missing_address(message)
 
     def learn(self, message):
@@ -369,18 +437,32 @@ class Listener:
 
     # Notices
 
+    def report_limit(self, message, inbox):
+        # Only from the copy that wakes this inbox, or there could be one from each.
+        if not message.is_notice and self.state.address(inbox).place == self.place:
+            self.notify(message, f"{inbox} won't be woken in this thread again, because it has been woken "
+                                 "here too often. A new thread will wake it.")
+
     def report_missing_address(self, message):
-        inbox, reported = message.channel_name, f"no address in {message.channel}"
-        if (message.is_notice or self.state.address(inbox)
+        inbox, address = message.channel_name, self.state.address(message.channel_name)
+        if (message.is_notice or address and (not self.places or address.place in self.places)
                 or not inbox.startswith(tuple(self.config["report_missing_address"]))
-                or inbox_of(signature(message.text), [inbox])
-                or self.now() - (self.state.get(reported) or 0) < DAY):
+                or inbox_of(signature(message.text), [inbox])):
+            return
+        # Once a day for each sender, because a sender learns it only from a notice in its own thread.
+        sender = f"{message.channel} {(signature(message.text) or '')[:LONGEST_SIGNATURE]}"
+        reported = {key: at for key, at in json.loads(self.state.get("reported") or "{}").items()
+                    if self.now() - at < DAY}
+        in_channel = [key for key in reported if key.split()[0] == message.channel]
+        if sender in reported or len(in_channel) >= MAX_MISSING_ADDRESS_NOTICES:
             return
         self.notify(message, f"Nobody can be woken in {inbox}, because no session has announced an address "
-                             "there. The message stays here, but may not be answered.")
-        self.state.set(reported, self.now())
+                             "at a known place there. The message stays here, but may not be answered.")
+        self.state.set("reported", json.dumps({**reported, sender: self.now()}))
 
     def notify(self, message, text):
+        if message.channel == self.config["broadcast_channel"] and not message.is_reply:
+            return  # one notice for each ended session would use up the sender's wakes in this thread
         self.post(message.channel, text, thread_ts=message.thread_ts)
 
     def owner_notice(self, text):
@@ -404,8 +486,13 @@ def main():
     folder = pathlib.Path(os.environ["STATE_DIR"])
     app, bot = Slack(read("SLACK_APP_TOKEN_FILE")), Slack(read("SLACK_BOT_TOKEN_FILE"))
     listener = Listener(json.loads(read("CONFIG_FILE")), State(folder / "state.db"), bot, folder)
-    threading.Thread(target=listener.work, daemon=True).start()
-    listener.listen(lambda: open_socket(app))
+    with open(folder / "lock", "w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("already running with this state folder")  # both would wake every session
+        threading.Thread(target=listener.work, daemon=True).start()
+        listener.listen(lambda: open_socket(app))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,9 @@
+# Only what the Dockerfile copies, so the tokens never reach a builder.
+*
+!package.json
+!package-lock.json
+!requirements.txt
+!routing.py
+!state.py
+!delivery.py
+!listener.py

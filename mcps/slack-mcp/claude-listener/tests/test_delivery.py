@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import delivery  # noqa: E402
 from delivery import DAY, SIGNED_OUT_PAUSE, Outcome, SignIn, Worker, send, sign_in  # noqa: E402
 from routing import Message  # noqa: E402
-from state import State  # noqa: E402
+from state import MAX_WAKES_PER_THREAD, State  # noqa: E402
 
 # Stands in for the claude command: notes how it was called and answers from files next to it.
 FAKE_CLAUDE = f"""#!{sys.executable}
@@ -55,7 +55,10 @@ class CommandTest(unittest.TestCase):
         return send("session_0123abc", "wake; $(up)")
 
     def test_runs_the_command_without_a_shell_or_input(self):
-        self.assertEqual(self.send(), Outcome("sent"))
+        with mock.patch.object(delivery.subprocess, "run", wraps=subprocess.run) as run:
+            self.assertEqual(self.send(), Outcome("sent"))
+        options = run.call_args.kwargs
+        self.assertEqual((options["stdin"], options["timeout"]), (subprocess.DEVNULL, 60))
         self.assertEqual(json.loads((self.folder / "call").read_text()), {
             "arguments": ["-p", "wake; $(up)", "--cloud", "session_0123abc"],
             "folder": str(self.folder / "state"), "input": ""})
@@ -64,7 +67,8 @@ class CommandTest(unittest.TestCase):
         for text, kind in (
                 ("cloud session session_0123abc is archived and cannot accept new messages", "gone"),
                 ("Session not found: session_0123abc", "gone"),
-                ("elevated session requires a trusted device (HTTP 403)", "refused")):
+                ("elevated session requires a trusted device (HTTP 403)", "refused"),
+                ("session expired for trusted-device check", "old_sign_in")):
             self.assertEqual(self.send(PREFIX + text).kind, kind)
 
     def test_other_failures_depend_on_the_sign_in(self):
@@ -75,9 +79,9 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(self.send(PREFIX + "HTTP 401").kind, "retry")
 
     def test_a_command_that_hangs_or_is_missing_is_tried_again(self):
-        timeout = subprocess.TimeoutExpired(["private"], 60)
-        with mock.patch.object(delivery.subprocess, "run", side_effect=timeout):
-            self.assertEqual(self.send(), Outcome("retry", "no answer in 60 seconds"))
+        self.claude.write_text("#!/bin/sh\nexec sleep 20\n")
+        with mock.patch.object(delivery, "TIMEOUT", 0.2):
+            self.assertEqual(self.send(), Outcome("retry", "no answer in 0.2 seconds"))
         self.claude.unlink()
         self.assertEqual(self.send(), Outcome("retry", "could not start: FileNotFoundError"))
 
@@ -138,10 +142,10 @@ class WorkerCase(unittest.TestCase):
     def notify(self, message, text):
         self.notices.append((message.channel, message.thread_ts, text))
 
-    def queue(self, ts="100.1", text="from cc-asker: private words", inbox="cc-x"):
-        message = Message(channel="C1", channel_name="cc-x", ts=ts, thread_ts="100.0", text=text,
+    def queue(self, ts="100.1", text="from cc-asker: private words", inbox="cc-x", thread=None):
+        message = Message(channel="C1", channel_name="cc-x", ts=ts, thread_ts=thread or ts, text=text,
                           posted_by="Some App")
-        self.assertTrue(self.state.queue(message, inbox))
+        self.assertEqual(self.state.queue(message, inbox), "queued")
 
     def announce(self, session, place, ts, outcome):
         """An outcome during which a new address arrives."""
@@ -162,7 +166,7 @@ class DeliveryTest(WorkerCase):
 
     def test_retries_with_growing_pauses_then_tells_the_sender(self):
         self.outcomes = [Outcome("retry", "HTTP 500")]
-        self.queue()
+        self.queue(thread="100.0")
         for pause in (30, 120, 600):
             self.assertEqual(self.worker.run_due(), self.time + pause)
             self.time += pause - 1
@@ -215,6 +219,16 @@ class DeliveryTest(WorkerCase):
         self.assertIsNone(self.worker.run_due())
         self.assertEqual((self.sent, self.notices), ([], []))
         self.assertIn("not here cc-x C1 100.1 desk", self.output.getvalue())
+
+    def test_messages_for_another_copy_do_not_use_up_the_wakes_here(self):
+        self.state.set_address("cc-x", "session_b", "desk", "50.0")
+        for i in range(MAX_WAKES_PER_THREAD + 1):
+            self.queue(ts=f"100.{i + 1}", thread="100.0")
+            self.worker.run_due()
+        self.state.set_address("cc-x", "session_c", "cloud", "150.0")
+        self.queue(ts="200.0", thread="100.0")
+        self.worker.run_due()
+        self.assertEqual((self.sent, self.notices), (["session_c"], []))
 
     def test_an_address_learned_late_still_shows_who_was_responsible(self):
         self.queue()
@@ -288,13 +302,35 @@ class NothingIsLostTest(WorkerCase):
         self.assertIsNone(self.worker.run_due())
         self.assertEqual(len(self.notices), 2)
 
-    def test_a_notice_that_cannot_be_posted_is_logged(self):
+    def test_a_notice_that_slack_refuses_is_logged(self):
         self.outcomes = [Outcome("gone")]
-        self.worker.notify = mock.Mock(side_effect=OSError("private words"))
+        self.worker.notify = mock.Mock(side_effect=RuntimeError("private words"))
         self.queue()
         self.assertIsNone(self.worker.run_due())
-        self.assertIn("the sender could not be told cc-x C1 100.1 gone OSError", self.output.getvalue())
+        self.assertIn("the sender could not be told cc-x C1 100.1 gone RuntimeError", self.output.getvalue())
         self.assertNotIn("private", self.output.getvalue())
+
+    def outage(self, hours):
+        """Neither Claude nor Slack can be reached."""
+        self.outcomes = [Outcome("retry")]
+        until = self.time + hours * 3600
+        with mock.patch.object(self.worker, "notify", side_effect=ConnectionError("private words")):
+            while self.time < until:
+                self.time = self.worker.run_due()
+        self.assertNotIn("private", self.output.getvalue())
+
+    def test_a_message_outlasts_an_outage(self):
+        self.queue()
+        self.outage(hours=5)
+        self.outcomes = [Outcome("sent")]
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual(self.notices, [])
+
+    def test_the_sender_is_told_once_after_an_outage(self):
+        self.queue()
+        self.outage(hours=5)
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual(len(self.notices), 1)
 
     def test_nobody_is_woken_while_the_outcome_cannot_be_saved(self):
         self.queue()
@@ -316,7 +352,7 @@ class SignedOutTest(WorkerCase):
     def test_everything_waits_and_the_owner_is_told_once(self):
         for look in range(1, 9):
             self.assertEqual(self.worker.run_due(), self.time + SIGNED_OUT_PAUSE)
-            self.queue(ts=f"{look}00.3")
+            self.queue(ts=f"{look}01.0")
             self.assertEqual(self.worker.run_due(), self.time + SIGNED_OUT_PAUSE)
             self.assertEqual(len(self.sent), look, "one attempt per pause")
             self.time += SIGNED_OUT_PAUSE
@@ -342,6 +378,37 @@ class SignedOutTest(WorkerCase):
         self.worker.run_due()
         self.assertEqual(len(self.owner), 1)
         self.assertNotIn("private", self.output.getvalue())
+
+
+class OldSignInTest(WorkerCase):
+    """One session wants a newer sign-in than the others."""
+
+    def setUp(self):
+        super().setUp()
+        self.state.set_address("cc-y", "session_y", "cloud", "1.0")
+        self.outcomes = [lambda: Outcome("old_sign_in" if self.sent[-1] == "session_a" else "sent")]
+        self.queue()
+        self.queue(ts="100.2")
+
+    def test_only_its_own_messages_wait(self):
+        for look in range(1, 6):
+            self.sent.clear()
+            self.queue(ts=f"{look}01.0", inbox="cc-y")
+            self.assertEqual(self.worker.run_due(), self.time + SIGNED_OUT_PAUSE)
+            self.assertEqual(self.sent, ["session_a", "session_y"])
+            self.time += SIGNED_OUT_PAUSE
+        self.outcomes = [Outcome("sent")]
+        self.sent.clear()
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, self.notices), (["session_a"] * 2, []))
+
+    def test_the_owner_is_told_once_a_day(self):
+        for _ in range(2 * DAY // SIGNED_OUT_PAUSE):
+            self.worker.run_due()
+            self.worker.check_sign_in()
+            self.time += SIGNED_OUT_PAUSE
+        self.assertEqual(len(self.owner), 2)
+        self.assertIn("cc-x wants a newer Claude sign-in at cloud", self.owner[0])
 
 
 class SignInReminderTest(WorkerCase):
@@ -382,6 +449,13 @@ class SignInReminderTest(WorkerCase):
         self.queue()
         self.worker.run_due()
         self.assertEqual(len(self.owner), 1)
+
+    def test_a_new_sign_in_ends_it_even_if_no_message_came(self):
+        for signed_in in (False, True, False):
+            self.status = SignIn(signed_in, None)
+            self.worker.check_sign_in()
+            self.time += DAY
+        self.assertEqual(len(self.owner), 2)
 
 
 if __name__ == "__main__":
