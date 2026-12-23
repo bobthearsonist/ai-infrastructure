@@ -352,6 +352,7 @@ class Listener:
         # An empty to_read can still need finishing: archiving the last unread channel empties it.
         if not self.to_read and not self.reading:
             return
+        failed = None
         for channel, since in list(self.to_read.items()):
             try:
                 self.read_channel(channel, since)
@@ -366,17 +367,20 @@ class Listener:
                         times[0] = self.now()  # asleep or offline since
                     times[1] = self.now()
                     if times[1] - times[0] < HOUR:
-                        raise
+                        failed = error  # the others are read first, so that several are waited out together
+                        continue
                 log("could not read", channel, reason(error))
             else:
                 self.unreadable.pop(channel, None)
             del self.to_read[channel]
-        self.reading = False
+        if failed:
+            raise failed
         with self.lock:
             if self.gap.is_set():
                 return  # there was another gap meanwhile
             self.state.set("learned", True)
             self.state.set("catch_up_from", None)
+        self.reading = False
         log("caught up")
 
     def read_channel(self, channel, since):

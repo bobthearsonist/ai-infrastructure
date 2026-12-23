@@ -624,6 +624,34 @@ class CatchUpTest(Case):
         self.connect()
         self.assertEqual(self.woken, [("session_cctask", ts)])
 
+    def test_two_unreadable_channels_are_waited_out_together(self):
+        self.start()
+        for channel in "CDUET", "CMUSE":
+            self.slack.failures["conversations.history", channel] = SlackError("internal_error")
+        self.connect()
+        ts = self.slack.post("CTASK", "from cc-other: hi")
+        self.settle()
+        self.keep_trying(HOUR + MINUTE)
+        self.assertEqual(self.woken, [("session_cctask", ts)])
+
+    def test_a_disk_that_is_full_at_the_end_of_a_catch_up_holds_up_nothing_later(self):
+        self.start()
+        self.go_offline(DAY)
+        ts = self.slack.post("CTASK", "from cc-other: hi")
+        self.lose_events()
+        write = self.state.set
+
+        def full(key, value):
+            if key == "learned":
+                raise OSError("disk full")
+            write(key, value)
+
+        with mock.patch.object(self.state, "set", full):
+            self.connect()
+        self.assertEqual(self.woken, [])
+        self.keep_trying(MINUTE)
+        self.assertEqual(self.woken, [("session_cctask", ts)])
+
     def test_a_long_sleep_between_two_failures_does_not_skip_the_channel(self):
         self.start()
         self.slack.failures["conversations.history", "CTASK"] = SlackError("internal_error")
