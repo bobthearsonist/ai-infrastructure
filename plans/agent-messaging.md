@@ -18,7 +18,8 @@
 - [x] **Claude and Duet script:** `mcps/slack-mcp/claude-listener/`. A question to Muse from a session on the MacBook was answered and woke that session within 30 seconds.
 - [ ] **Claude and Duet go-live:** each copy has its own Slack app.
   - [x] MacBook copy, for the sessions there (place `macbook`). It runs from `~/.local/share/claude-listener`; after the merge, run `manage.sh install` from the main checkout and delete that folder.
-  - [ ] NAS copy, for cloud sessions (place `cloud`): the `feat/claude-listener` branch of `nas-provisioning`. It runs and is connected to Slack. Missing: the owner's Claude sign-in in the container, then a test with a real cloud session.
+  - [ ] NAS copy, for cloud sessions (place `cloud`): the `feat/claude-listener` branch of `nas-provisioning`. Signed in until January 22, and its sign-in has woken a cloud session. Missing: a full round trip through Slack.
+  - [ ] Posting from a cloud session: auto mode refused the test session's Slack post ("Unsanctioned Communication"). The owner has to allow it in that session. Decide whether real sessions need a standing permission.
 - [ ] **Addresses:** each session posts its own session ID in its channel. Duet's changes often, and sending to an old one fails with "archived", so the script needs the current one.
 - [ ] **Duet's replies:** they reach Slack without the owner pressing Send, through a standing rule in Duet.
 - [ ] **Copilot:** answers a post made by an agent. Agents must post through the owner's account and name the repository, because Copilot ignores the agent bot. Blocked until the Copilot allowance resets on December 31.
