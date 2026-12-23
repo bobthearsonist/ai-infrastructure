@@ -21,16 +21,11 @@ services:
       SLACK_MCP_MIN_REFRESH_INTERVAL: 10s
       SLACK_MCP_LOG_FORMAT: json
       SLACK_MCP_LOG_LEVEL: info
-      # A post to this channel starts this Claude task (wake/wake.py). Off when unset.
-      WAKE_CHANNEL_ID: ${WAKE_CHANNEL_ID:-}
-      WAKE_TASK_ID: ${WAKE_TASK_ID:-}
-      WAKE_TOKEN_FILE: /run/secrets/wake_task_token
       # Deliberately unset: SLACK_MCP_XOXP/XOXC/XOXD_TOKEN (user-level access; the bot token
       # is the only credential), SLACK_MCP_ADD_MESSAGE_UNFURLING, SLACK_MCP_MARK_TOOL and
       # SLACK_MCP_ATTACHMENT_TOOL.
     secrets:
       - slack_bot_token
-      - wake_task_token
     networks:
       - ai-shared
     read_only: true
@@ -60,8 +55,6 @@ services:
 secrets:
   slack_bot_token:
     file: ./secrets/slack_bot_token
-  wake_task_token:
-    file: ./secrets/wake_task_token
 
 networks:
   ai-shared:

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  claude-listener on a computer (LaunchAgent, not a container).
+
+  Claude sessions on a computer accept messages only from a trusted device, so the listener
+  has to use this computer's own `claude` and its sign-in. On a Mac that sign-in is in the
+  login keychain, which a LaunchDaemon or a container can't open.
+
+  Install with ./manage.sh install, and again after moving this folder or `claude`.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.bobthearsonist.claude-listener</string>
+
+    <!-- `run` checks the token files at every start, also after a login or a crash, and then
+         replaces itself with listener.py. -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__HERE__/manage.sh</string>
+        <string>run</string>
+    </array>
+
+    <!-- launchd starts with a near-empty environment. -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HOME</key>
+        <string>__HOME__</string>
+        <key>CLAUDE_BIN</key>
+        <string>__CLAUDE_BIN__</string>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <!-- Seconds between restarts, for when it can't start at all. -->
+    <key>ThrottleInterval</key>
+    <integer>30</integer>
+
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/claude-listener.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/claude-listener.log</string>
+</dict>
+</plist>

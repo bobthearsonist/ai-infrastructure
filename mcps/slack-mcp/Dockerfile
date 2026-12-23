@@ -40,7 +40,7 @@ RUN /usr/local/bin/python3 -m venv venv \
 COPY slack-admin/server.py ./
 
 WORKDIR /opt/slack-mcp
-COPY servers.json entrypoint.sh wake/wake.py ./
+COPY servers.json entrypoint.sh ./
 RUN chmod 0555 entrypoint.sh \
  && addgroup -S mcp && adduser -S -G mcp -H -s /sbin/nologin mcp
 
