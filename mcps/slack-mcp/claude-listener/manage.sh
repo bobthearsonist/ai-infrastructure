@@ -90,13 +90,17 @@ case "$cmd" in
     echo "restarted $LABEL"
     ;;
   status)
+    # Sessions on this computer need the place to announce their address.
+    place="$(plutil -extract place raw -o - "$CONFIG_DIR/config.json" 2>/dev/null)" || place="unknown (check config.json)"
+    echo "place: $place"
     launchctl print "$DOMAIN/$LABEL" 2>/dev/null \
       | grep -E "state =|pid =|last exit" || echo "agent: NOT loaded"
-    # The listener touches this file for every frame it gets, and Slack pings every few seconds.
+    # The listener touches this file for every frame it gets, unless Slack refuses the app. Slack
+    # pings every few seconds.
     if [ -n "$(find "$STATE/alive" -mmin -3 2>/dev/null)" ]; then
       echo "slack: connected"
     else
-      echo "slack: NOT connected (nothing received in the last 3 minutes)"
+      echo "slack: NOT connected for 3 minutes, or Slack refuses the app; see: $0 logs"
     fi
     ;;
   logs)

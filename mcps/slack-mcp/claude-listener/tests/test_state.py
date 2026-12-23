@@ -1,3 +1,4 @@
+import io
 import pathlib
 import sys
 import tempfile
@@ -34,6 +35,13 @@ class Case(unittest.TestCase):
     def due(self):
         return self.state.due(self.time)
 
+    def queue(self, ts="100.1", thread_ts=None, inbox="cc-x", **fields):
+        return self.state.queue(message(ts, thread_ts, **fields), inbox)
+
+    def finish_all(self):
+        for delivery in self.due():
+            self.state.finish(delivery.id)
+
 
 class AddressTest(Case):
     def test_the_newest_announcement_wins_in_any_order(self):
@@ -60,7 +68,7 @@ class AddressTest(Case):
 
 class QueueTest(Case):
     def test_keeps_what_a_wake_needs_but_not_the_text(self):
-        self.assertTrue(self.state.queue(message(ts="100.2", thread_ts="100.1"), "cc-x"))
+        self.assertEqual(self.queue(ts="100.2", thread_ts="100.1"), "queued")
         [delivery] = self.due()
         self.assertEqual(delivery.message, message(ts="100.2", thread_ts="100.1", text="from cc-asker:"))
         self.assertEqual((delivery.inbox, delivery.attempt, delivery.last), ("cc-x", 0, False))
@@ -77,16 +85,14 @@ class QueueTest(Case):
         self.assertTrue(self.due()[0].message.is_notice)
 
     def test_the_same_message_is_queued_once_per_inbox_even_when_done(self):
-        self.assertTrue(self.state.queue(message(), "cc-x"))
-        self.assertTrue(self.state.queue(message(), "cc-y"))
-        self.assertFalse(self.state.queue(message(), "cc-x"))
+        self.assertEqual([self.queue(inbox=inbox) for inbox in ("cc-x", "cc-y", "cc-x")],
+                         ["queued", "queued", "known"])
         first, second = self.due()
         self.state.finish(first.id)
         self.state.fail(second.id, "gone")
         self.assertEqual(self.due(), [])
         self.state = self.open()
-        self.assertFalse(self.state.queue(message(), "cc-x"))
-        self.assertFalse(self.state.queue(message(), "cc-y"))
+        self.assertEqual([self.queue(), self.queue(inbox="cc-y")], ["known", "known"])
         self.assertIsNone(self.state.next_due())
 
     def test_retries_wait_for_their_time_and_new_ones_do_not(self):
@@ -97,36 +103,86 @@ class QueueTest(Case):
         self.assertEqual((self.due(), self.state.next_due()), ([], 1030))
         self.time = 1030
         self.assertEqual([delivery.attempt for delivery in self.due()], [1])
+        self.state.wait_until(self.due()[0].id, 1040)
+        self.time = 1040
+        self.assertEqual([delivery.attempt for delivery in self.due()], [1], "waiting is not an attempt")
+
+
+class CoveredTest(Case):
+    def test_one_waiting_wake_is_enough_for_a_thread(self):
+        self.queue(ts="200.1", thread_ts="200.0")
+        self.assertEqual(self.queue(ts="200.2", thread_ts="200.0"), "covered")
+        self.assertEqual(self.queue(ts="200.2", thread_ts="200.0"), "known")
+        self.assertEqual(self.queue(ts="200.2", thread_ts="200.0", inbox="cc-y"), "queued")
+        self.assertEqual(self.queue(ts="200.3", thread_ts="199.0"), "queued")
+        self.assertEqual(self.queue(ts="200.4", thread_ts="200.0", channel="C2"), "queued")
+        self.assertEqual([delivery.message.ts for delivery in self.due()],
+                         ["200.1", "200.2", "200.3", "200.4"])
+        self.log.assert_called_once_with("covered by a waiting wake", "cc-x", "C1", "200.2")
+
+    def test_a_wake_that_was_made_or_tried_covers_nothing(self):
+        self.queue(ts="200.1", thread_ts="200.0")
+        self.state.retry_at(self.due()[0].id, 0)
+        self.assertEqual(self.queue(ts="200.2", thread_ts="200.0"), "queued")
+        self.finish_all()
+        self.assertEqual(self.queue(ts="200.3", thread_ts="200.0"), "queued")
+
+    def test_a_waiting_notice_covers_nothing_but_can_be_covered(self):
+        notice = "from claude-listener: Not delivered"
+        self.queue(ts="200.1", thread_ts="200.0", text=notice)
+        self.assertEqual(self.queue(ts="200.2", thread_ts="200.0"), "queued")
+        self.assertEqual(self.queue(ts="200.3", thread_ts="200.0", text=notice), "covered")
 
 
 class ThreadLimitTest(Case):
     def fill(self, wakes):
         for i in range(wakes):
-            self.assertTrue(self.state.queue(message(ts=f"200.{i + 1}", thread_ts="200.0"), "cc-x"))
+            self.assertEqual(self.queue(ts=f"200.{i + 1}", thread_ts="200.0"), "queued")
+            self.last = self.due()[-1]
+            self.state.finish(self.last.id)
 
     def test_holds_across_restarts_and_marks_the_last_wake(self):
         self.fill(MAX_WAKES_PER_THREAD - 1)
-        for delivery in self.due():
-            self.state.finish(delivery.id)
+        self.assertFalse(self.last.last)
         self.state = self.open()
-        self.assertTrue(self.state.queue(message(ts="201.0", thread_ts="200.0"), "cc-x"))
-        self.assertEqual([delivery.last for delivery in self.due()], [True])
+        self.assertEqual(self.queue(ts="201.0", thread_ts="200.0"), "queued")
+        self.assertTrue(self.due()[0].last)
+        self.finish_all()
         self.log.assert_not_called()
         self.state = self.open()
-        self.assertFalse(self.state.queue(message(ts="202.0", thread_ts="200.0"), "cc-x"))
+        self.assertEqual(self.queue(ts="202.0", thread_ts="200.0"), "thread limit")
         self.log.assert_called_once_with("thread limit reached", "cc-x", "C1", "202.0")
+        self.assertIsNone(self.state.next_due())
+
+    def test_only_the_first_message_over_the_limit_is_reported(self):
+        self.fill(MAX_WAKES_PER_THREAD)
+        notice = "from claude-listener: Not delivered"
+        self.assertEqual(self.queue(ts="201.0", thread_ts="200.0", text=notice), "dropped")
+        self.assertEqual(self.queue(ts="202.0", thread_ts="200.0"), "thread limit", "not used up by a notice")
+        self.state = self.open()
+        self.assertEqual(self.queue(ts="203.0", thread_ts="200.0"), "dropped")
+        self.assertEqual(self.queue(ts="202.0", thread_ts="200.0"), "thread limit", "asked again")
 
     def test_counts_each_inbox_and_thread_on_its_own(self):
         self.fill(MAX_WAKES_PER_THREAD)
-        self.assertTrue(self.state.queue(message(ts="201.0", thread_ts="200.0"), "cc-y"))
-        self.assertTrue(self.state.queue(message(ts="202.0", thread_ts="199.0"), "cc-x"))
-        self.assertTrue(self.state.queue(message(ts="203.0", thread_ts="200.0", channel="C2"), "cc-x"))
+        self.assertEqual(self.queue(ts="201.0", thread_ts="200.0", inbox="cc-y"), "queued")
+        self.assertEqual(self.queue(ts="202.0", thread_ts="199.0"), "queued")
+        self.assertEqual(self.queue(ts="203.0", thread_ts="200.0", channel="C2"), "queued")
 
     def test_a_failed_delivery_does_not_count(self):
         self.fill(MAX_WAKES_PER_THREAD)
-        self.state.fail(self.due()[0].id, "gone")
-        self.assertTrue(self.state.queue(message(ts="201.0", thread_ts="200.0"), "cc-x"))
-        self.assertTrue(self.due()[-1].last)
+        self.state.fail(self.last.id, "gone")
+        self.assertEqual(self.queue(ts="201.0", thread_ts="200.0"), "queued")
+        self.assertTrue(self.due()[0].last)
+
+
+class LogTest(unittest.TestCase):
+    def test_a_full_disk_does_not_end_the_thread(self):
+        full = mock.Mock(spec=io.StringIO)
+        full.write.side_effect = OSError(28, "No space left on device")
+        with mock.patch("sys.stderr", full):
+            state.log("anything")
+        full.write.assert_called()
 
 
 class CleanupTest(Case):

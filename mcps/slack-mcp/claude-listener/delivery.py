@@ -16,11 +16,12 @@ SIGNED_OUT_PAUSE = 5 * 60
 DAY = 24 * 3600
 REMIND_AT_DAYS = (1, 5)
 
-# What the command prints when trying again can't help.
+# What the command prints when trying again soon can't help.
 KNOWN_FAILURES = (
     ("is archived and cannot accept new messages", "gone"),
     ("Session not found", "gone"),
     ("requires a trusted device", "refused"),
+    ("trusted-device check", "old_sign_in"),  # signed in, but too long ago for this session
 )
 REASONS = {
     "gone": "its session has ended. A new session has to announce its address first.",
@@ -31,7 +32,7 @@ REASONS = {
 
 
 class Outcome(NamedTuple):
-    kind: str  # sent, gone, refused, signed_out or retry
+    kind: str  # sent, gone, refused, signed_out, old_sign_in or retry
     detail: str = ""  # safe to log
 
 
@@ -97,7 +98,7 @@ class Worker:
     def __init__(self, state, place, notify, owner_notice, send=send, sign_in=sign_in, now=time.time):
         self.state, self.place, self.notify, self.owner_notice = state, place, notify, owner_notice
         self.send, self.sign_in, self.now = send, sign_in, now
-        self.paused_until = 0
+        self.paused_until, self.paused = 0, {}  # everything, and single inboxes
 
     def run_due(self):
         """Deliver what is due; returns when to run next, or None if nothing is waiting."""
@@ -120,7 +121,11 @@ class Worker:
                 self.give_up(delivery, "moved")
             else:
                 log("not here", inbox, message.channel, message.ts, address.place if address else "nowhere")
-                self.state.finish(delivery.id)
+                # Not finished, because it woke nobody here and mustn't use up the thread's wakes.
+                self.state.fail(delivery.id, "elsewhere")
+            return
+        if self.now() < self.paused.get(inbox, 0):
+            self.state.wait_until(delivery.id, self.paused[inbox])
             return
         try:
             outcome = self.send(address.session, wake_text(message, inbox, delivery.last))
@@ -130,6 +135,16 @@ class Worker:
         if outcome.kind == "signed_out":
             self.paused_until = self.now() + SIGNED_OUT_PAUSE
             self.tell_signed_out()
+            return
+        if outcome.kind == "old_sign_in":
+            # Only some sessions ask for a recent sign-in, so the others go on.
+            self.paused[inbox] = self.now() + SIGNED_OUT_PAUSE
+            self.state.wait_until(delivery.id, self.paused[inbox])
+            if self.now() - (self.state.get("told old_sign_in") or 0) >= DAY:
+                self.tell_once("old_sign_in", self.now(),
+                               f"The session of {inbox} wants a newer Claude sign-in at {self.place}. Its "
+                               f"messages are waiting and go out within {SIGNED_OUT_PAUSE // 60} minutes "
+                               "after you sign in again there.")
             return
         if outcome.kind == "sent":
             self.state.finish(delivery.id)
@@ -152,6 +167,11 @@ class Worker:
         else:
             try:
                 self.notify(message, f"Not delivered to {inbox}: {REASONS[kind]}")
+            except OSError as error:
+                # Slack can't be reached either. Kept, so that the session or the sender hears of it later.
+                log("could not tell the sender yet", inbox, message.channel, message.ts, type(error).__name__)
+                self.state.retry_at(delivery.id, self.now() + RETRY_AFTER[-1])
+                return
             except Exception as error:
                 # Only the type: the message of a network error can contain private details.
                 log("lost, and the sender could not be told", inbox, message.channel, message.ts, kind,

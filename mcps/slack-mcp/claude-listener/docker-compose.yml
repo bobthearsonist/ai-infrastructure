@@ -52,8 +52,8 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      # The listener touches this file for every frame it gets, and Slack pings every few
-      # seconds, so a fresh file proves the connection without calling Slack.
+      # The listener touches this file for every frame it gets, unless Slack refuses the app.
+      # Slack pings every few seconds, so a fresh file proves the connection without calling Slack.
       test: ["CMD-SHELL", "test -n \"$$(find /state/alive -mmin -3)\""]
       interval: 60s
       timeout: 10s

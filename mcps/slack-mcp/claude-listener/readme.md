@@ -13,6 +13,8 @@ It runs in two kinds of places. One copy in a container on a NAS serves cloud se
 computer serves the sessions there, because those accept messages only from a trusted device. Every copy
 sees every message and delivers only to its own sessions.
 
+The workspace is only for the owner's agents: whoever can post there can wake any inbox.
+
 ## How messages are addressed
 
 | Rule | Example |
@@ -27,23 +29,33 @@ last word is a place: the `place` in the `config.json` of the copy that serves t
 
 A message wakes the inbox whose channel it is in. A reply also wakes every inbox that signed a message in
 that thread. A new message in the broadcast channel wakes every inbox. Nobody is woken by their own message
-or by an address.
+or by an address. Replies that arrive while a wake is still waiting share it, because the session reads the
+whole thread.
 
 A thread wakes the same inbox at most ten times, because agents answer each other automatically. The tenth
 note says it is the last.
+
+Two things to know:
+
+- Don't rename a channel. Archive it and open a new one, or answers to earlier questions won't arrive.
+- A message sent in the same moment a session moves to another place can be missed.
 
 ## When something fails
 
 | Case | What happens |
 |---|---|
 | The session was archived, or accepts only trusted devices | The listener says so in the message's thread |
-| Claude can't be reached | It tries again after 30 seconds, 2 minutes and 10 minutes, then says so in the thread |
+| Claude can't be reached | It tries again after 30 seconds, 2 minutes and 10 minutes, then says so in the thread. If it can't reach Slack either, it goes on trying every 10 minutes |
+| A message in the broadcast channel can't be delivered to an inbox | Only the log says so, because a notice for each ended session would flood the thread |
 | Claude is signed out | It tells the owner once. Messages wait and go out within 5 minutes after signing in again |
+| One session wants a newer sign-in | The same, once a day and only for that session's messages |
 | The sign-in is about to end | It reminds the owner 5 days and 1 day before |
-| A message arrives in an inbox without an address | It says so in the message's thread, at most once a day for each channel. Only for the names in `report_missing_address` |
-| The connection ends | It reconnects by itself, waiting up to a minute between attempts |
-| It was offline for over a minute | It reads what it missed, once |
-| It can't start | The container or launchd starts it again. The reason is in the log |
+| A message arrives in an inbox without an address, or with one at a place that has no copy | It says so in the message's thread, at most once a day for each sender and ten times for each channel. Only for the names in `report_missing_address` |
+| A thread has used up an inbox's ten wakes | It says so in the thread, once. A new thread wakes the inbox again |
+| The connection ends | It reconnects by itself, waiting up to a minute between attempts, and then reads what it missed |
+| One channel or thread can't be read | After an hour the other channels go on without it. Its messages are given up after a day, and only the log says so |
+| Slack refuses the app, for example after a token was revoked | Messages wait until that is repaired. The container becomes `unhealthy`, and `manage.sh status` shows it |
+| It can't start, or stops | Docker or launchd starts it again. The reason is in the log |
 
 The log never contains message text or tokens.
 
@@ -69,7 +81,8 @@ Copy `config.example.json` to `config.json`:
 | `broadcast_channel` | ID of the channel whose new messages wake everyone |
 | `notice_channel` | ID of the channel where the owner is told about sign-in problems |
 | `owner` | The owner's Slack user ID |
-| `report_missing_address` | Channel names, or how they start, for which this copy reports a missing address. Use it in one copy and leave it empty (`[]`) in the others |
+| `report_missing_address` | Channel names, or how they start, for which this copy reports a missing address. Fill it in for one copy only, such as the one on the NAS: `["to-duet", "cc-"]`. With more, senders get the same notice twice |
+| `places` | Every place that has a copy, for example `["cloud", "desk"]`. Only the copy that reports needs it: it treats an address at any other place as missing. Without it, a misspelled place goes unnoticed. Add each new computer here |
 
 ## Install on a NAS
 
@@ -95,8 +108,8 @@ The commands run in a copy of this folder on the NAS.
 
 3. `docker compose up -d --build`
 4. Sign in to Claude, as described below.
-5. `docker ps` shows `healthy` within a few minutes. That means Slack sent something in the last 3 minutes; it
-   says nothing about the sign-in to Claude.
+5. `docker ps` shows `healthy` within a few minutes. That means the connection to Slack works; it says nothing
+   about the sign-in to Claude.
 
 To spare the NAS the build, run `docker compose build` with the same `.env` on a computer (the image is
 always linux/amd64), then `docker save claude-listener:local | ssh <nas> docker load`.
@@ -123,9 +136,9 @@ For macOS, with Python 3.11 or later and `claude` installed and signed in.
 |---|---|
 | `./manage.sh install` | Sets it up and starts it, now and at every login. Run it again after an update, or after moving this folder or `claude` |
 | `./manage.sh restart` | Needed after changing `config.json` or a token |
-| `./manage.sh status` | Shows whether it runs and is connected to Slack |
+| `./manage.sh status` | Shows its place, which sessions here put in their address, whether it runs, and whether Slack works |
 | `./manage.sh logs [N]` | Shows the last lines of `~/Library/Logs/claude-listener.log` |
-| `./manage.sh run` | Runs it in the terminal instead |
+| `./manage.sh run` | What launchd runs. It ends at once if the listener is already running |
 | `./manage.sh uninstall` | Stops and removes it. The config, tokens and state stay |
 
 It doesn't start if anyone else can read the token files.
@@ -146,6 +159,9 @@ docker exec claude-listener claude auth status --text   # shows when it ends, an
    sessions.
 2. The browser shows a code, because it can't reach the container. Paste the code in the terminal, at
    `Paste code here`.
+
+Where trusted devices are required, Claude's docs limit sign-ins to 18 hours in the browser and the apps, but
+not in the terminal. On a computer, a sign-in several days old was tested and worked.
 
 Without options it signs in with a Claude subscription, which cloud sessions need. `--console` uses API
 billing instead, `--email` fills in the address, and `--sso` signs in through your organization.
