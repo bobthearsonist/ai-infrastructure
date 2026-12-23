@@ -58,6 +58,7 @@ user enters it in Muse's secure credential form, never in chat, Slack or a file:
 | Name | `custom.muse-slack-app` |
 | Host | `slack.com` |
 | Type | API key, sent as a Bearer header |
+| Entry name | `access_token` |
 
 The listener only sees a stand-in value; Muse's network layer swaps in the token on the way out.
 
