@@ -8,6 +8,7 @@
     }
   },
   "enabledPlugins": {
-    "ai-private@bobthearsonist": true
+    "ai-private@bobthearsonist": true,
+    "resource-coordination@bobthearsonist": true
   }
 }
