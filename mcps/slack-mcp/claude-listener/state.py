@@ -117,8 +117,9 @@ class State:
             if known:
                 return "thread limit" if known == [("thread limit",)] else "known"
             # A session reads the whole thread, so one waiting wake is enough. Not if that one is for a
-            # notice, because nobody is told when a notice can't be delivered.
-            waiting = f"SELECT 1 {in_thread} AND closed IS NULL AND attempt = 0 AND signature != ?"
+            # notice or a broadcast, because nobody is told when those can't be delivered.
+            waiting = (f"SELECT 1 {in_thread} AND closed IS NULL AND attempt = 0 AND signature != ? "
+                       "AND (ts != thread_ts OR channel_name = inbox)")
             if self.read(waiting, *thread, SERVICE):
                 log("covered by a waiting wake", inbox, message.channel, message.ts)
                 self.save(message, inbox, failure="covered")
