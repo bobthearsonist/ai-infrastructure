@@ -1,0 +1,13 @@
+{
+  "extraKnownMarketplaces": {
+    "bobthearsonist": {
+      "source": {
+        "source": "github",
+        "repo": "bobthearsonist/ai"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "ai-private@bobthearsonist": true
+  }
+}
