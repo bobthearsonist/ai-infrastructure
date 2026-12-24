@@ -23,7 +23,9 @@ as a QUERY, and confirm the same chunk comes back at/near the top. nomic and
 jina are asymmetric (search_query:/search_document: prefixes); if the index and
 query sides disagree on the prefix convention, self-retrieval collapses and
 this gate goes RED — catching a failure mode that otherwise returns plausible
-garbage with no error.
+garbage with no error. It cannot see a prefix missing from BOTH sides, and that is
+the case for nomic and bge: FastEmbed's query_embed/passage_embed add none for them,
+so their scores here may understate what the models can do.
 
 Usage:
   python eval_retrieval.py --queries eval/queries.yaml [--k 5] [--corpus notes]
@@ -77,7 +79,8 @@ def result_haystack(point) -> str:
     md = payload.get("metadata", {}) or {}
     parts = [str(md.get(key, "")) for key in ("file_path", "title", "repo")]
     parts.append(str(payload.get("document", "")))
-    return " ".join(parts).lower()
+    # Extracted PDF text wraps mid-phrase, so compare with whitespace collapsed.
+    return " ".join(" ".join(parts).lower().split())
 
 
 def first_hit_rank(results, expects: list[str]) -> int | None:
