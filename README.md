@@ -32,7 +32,7 @@ package "Host" as host #FFF9C4 {
 ' === LLM Proxy (standalone, implicit default network) ===
 package "Context Lens stack (implicit network)" as cl_stack #E0F7FA {
   component "context-lens\n:4040 (reverse proxy)\n:4041 (web UI + ingest API)" as context_lens #80DEEA
-  component "mitmproxy\n:8080 (HTTPS forward proxy)" as mitmproxy #4DD0E1
+  component "mitmproxy\n:18080 (HTTPS forward proxy)" as mitmproxy #4DD0E1
 }
 
 ' === MCP Gateway layer (ONE element; 2 interchangeable implementations inside) ===
@@ -42,7 +42,7 @@ package "MCP Gateway layer" as gateways #DCEDC8 {
   ' --- The two interchangeable implementations, grouped so "there are two" reads clearly ---
   package "2 implementations · mcpx is the live one" as gw_impls #D0E8C0 {
     component "agentgateway\n:3847 (MCP) · :15001 (UI) · :15020 (metrics)\nLinux Foundation\n<b>STOPPED — stack still on disk</b>" as agentgateway #E0E0E0
-    component "<b>mcpx</b>\n:9000 (MCP) · :5173 (Control Plane)\nLunar.dev — tool groups + RBAC\n<b>ACTIVE — all clients route here</b>" as mcpx #C8E6C9
+    component "<b>mcpx</b>\n:9000 (MCP) · :15173 (Control Plane)\nLunar.dev — tool groups + RBAC\n<b>ACTIVE — all clients route here</b>" as mcpx #C8E6C9
   }
 
   ' --- Shared sidecar pattern (each gateway runs its OWN copy of each) ---
@@ -108,7 +108,7 @@ package "Observability (ai-shared)" as observability #E1F5FE {
 ' Clients linked as a GROUP (arrows leave the AI sessions box, not individual clients).
 ' LLM API — all clients route through Context Lens (rollout in progress); two entry paths:
 clients --> context_lens : LLM API\nANTHROPIC_BASE_URL :4040
-clients --> mitmproxy    : LLM API\nHTTPS_PROXY :8080
+clients --> mitmproxy    : LLM API\nHTTPS_PROXY :18080
 mitmproxy --> context_lens : POST /api/ingest :4041
 
 ' MCP — every client connects to one gateway implementation
@@ -196,7 +196,7 @@ endlegend
 
 Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy include it from the shared template (`mcps/stdio-proxy/`) — each gets its own instance on a private network to avoid DNS collisions.
 
-**agentgateway** (`gateways/agentgateway/`) — Linux Foundation MCP gateway — ⏹ **stopped as of 2026-08-18** (containers exited; stack still on disk). mcpx is the gateway clients actually use. Ports below are what it publishes *when started*.
+**agentgateway** (`gateways/agentgateway/`) — Linux Foundation MCP gateway — not used by clients: they all go through mcpx.
 
 | Service | What it does | Host Ports |
 | ------- | ------------ | ---------- |
@@ -209,7 +209,7 @@ Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy 
 
 | Service | What it does | Host Ports |
 | ------- | ------------ | ---------- |
-| mcpx | Multiplexes MCP servers with tool grouping (core, coding, browser, creative, home) and consumer auth | :9000 (MCP), :5173 (Control Plane UI), :9001 (internal), :3100 (metrics, remapped from 3000) |
+| mcpx | Multiplexes MCP servers with tool grouping (core, coding, browser, creative, home) and consumer auth | :9000 (MCP), :15173 (Control Plane UI, off by default: [mcpx readme](mcps/mcpx/readme.md)), :9001 (internal), :3100 (metrics, remapped from 3000) |
 | nginx-ssl | TLS termination for mcpx; proxies `/mcp` and `/sse` on :9443; serves Control Plane on :5443; proxies CDP on :9222 → host :9222 | :9443 (HTTPS MCP), :5443 (HTTPS UI), :9222 (CDP) |
 | stdio-proxy | Bridges stdio MCPs: **sequential-thinking** + **azure-devops** (azure-devops added via the per-server overlay `mcps/azure-devops/docker-compose.yml` that mcpx's compose includes, which mounts `~/.azure` into the proxy) | (internal :7030) |
 | mcp-status | Polls stdio-proxy /status every 30s, logs per-MCP health | — |
@@ -221,7 +221,7 @@ Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy 
 | Service | What it does | Host Ports |
 | ------- | ------------ | ---------- |
 | context-lens | Reverse proxy (:4040) intercepts calls from clients using `ANTHROPIC_BASE_URL`; web UI + ingest API (:4041) analyzes context composition, cost, waste | :4040 (proxy), :4041 (web UI), :5175 (Vite dev, dev mode) |
-| mitmproxy | HTTPS forward proxy for clients that can't set a custom base URL (Copilot, Codex); addon POSTs captures to ingest API asynchronously | :8080 |
+| mitmproxy | HTTPS forward proxy for clients that can't set a custom base URL (Copilot, Codex); addon POSTs captures to ingest API asynchronously | :18080 (`MITMPROXY_PORT`) |
 
 **qdrant** (`mcps/qdrant-mcp/`) — Vector database and semantic search MCP
 
@@ -247,8 +247,8 @@ These run as standalone containers (each has its own `mcps/<name>/docker-compose
 | qdrant-mcp (4 named servers x find/store) | :7020 | ✅ Running | 8 |
 | memory (singleton — shared by both gateways to prevent write races) | :7040 | ✅ Running | 8 |
 | kapture-server (WebSocket bridge for Chrome extension) | :61822 (WS) | ✅ Running | — |
-| playwright | :7007 | ⬚ Available | 15+ |
-| browser-use | :7011 | ⬚ Available | 10+ |
+| playwright | :7007 | ✅ Running | 15+ |
+| browser-use | :7011 | ✅ Running | 10+ |
 | hass-mcp | :7010 | ⬚ Available | 5+ |
 
 ### Host bridges (launchd LaunchAgents, not containers)
@@ -281,7 +281,7 @@ proxy is up. Use `manage.sh test`, which makes a real MCP request.
 | ------- | ------------ | ------ | ----- |
 | Watchtower (label-based auto image updates) | `platform/watchtower/` | ✅ Running | — |
 | Langfuse (LLM observability, prompts, evals) | `platform/langfuse/` | ⬚ Available | :3100 (UI), :3101 (MCP auth proxy) |
-| Observability (Prometheus, Grafana, Jaeger, OTel Collector) | `platform/observability/` | ⬚ Available | :9090, :3000, :16686 |
+| Observability (Prometheus, Grafana, Jaeger, OTel Collector) | `platform/observability/` | ✅ Running | :9090, :3000, :16686 |
 
 ## Network Architecture
 
@@ -320,27 +320,36 @@ Both gateway services (agentgateway, mcpx) join **two** networks: their stack's 
 ```text
 ai-infrastructure/
 ├── clients/           # AI client configurations
-│   ├── claude/        # Claude Desktop config
-│   ├── cline/         # Cline config
-│   └── copilot/       # VS Code Copilot config
+│   ├── claude-desktop/ # Claude Desktop bridge
+│   ├── goose/         # Goose config
+│   └── kilocode/      # Kilo Code config
 ├── gateways/          # MCP gateways
 │   └── agentgateway/  # Linux Foundation MCP gateway
 ├── mcps/              # MCP servers
 │   ├── amazon-orders/ # Amazon order history (host bridge, LaunchAgent)
 │   ├── browser-use/   # AI browser automation
 │   ├── context7/      # Library documentation
+│   ├── fantastical/   # Calendar (host bridge, LaunchAgent)
+│   ├── flair-mcp/     # Flair smart vents
 │   ├── hass-mcp/      # Home Assistant
 │   ├── kapture/       # Chrome extension MCP
-│   ├── mcpx/          # MCPX gateway (alternative)
+│   ├── mcpx/          # MCPX gateway (the live one)
 │   ├── memory/        # Memory/knowledge graph
+│   ├── neko/          # Signed-in personal browser
+│   ├── paperless/     # Document archive (read-only)
 │   ├── playwright/    # Playwright browser automation
+│   ├── playwright-chrome/ # Bridge to your everyday Chrome (host)
 │   ├── qdrant-mcp/    # Qdrant semantic search (mcp-proxy + mcp-server-qdrant)
 │   ├── sequential-thinking/ # Chain of thought reasoning
+│   ├── slack-mcp/     # Agents' Slack workspace
+│   ├── sonarqube/     # SonarCloud issues and quality gates
 │   └── stdio-proxy/   # stdio→SSE bridge
 ├── platform/          # Platform services
 │   ├── context-lens/  # LLM context window inspector
 │   ├── langfuse/      # LLM observability, prompts, evals
-│   └── observability/ # Prometheus, Grafana, Jaeger
+│   ├── observability/ # Prometheus, Grafana, Jaeger
+│   ├── reverse-proxy/ # nginx hostname routing (*.localhost)
+│   └── watchtower/    # Label-based image updates
 └── workflows/         # Custom workflow definitions
 ```
 
@@ -365,10 +374,18 @@ Standalone MCPs run as their own containers on `ai-shared`. stdio MCPs run insid
 | [sequential-thinking](mcps/sequential-thinking/readme.md) | stdio | Chain of thought reasoning | ✅ Running | [→](mcps/sequential-thinking/readme.md) |
 | [kapture](mcps/kapture/readme.md) | stdio | Chrome extension bridge | ✅ Running | [→](mcps/kapture/readme.md) |
 | [stdio-proxy](mcps/stdio-proxy/readme.md) | Template | stdio→SSE bridge (included by gateway stacks) | ✅ Running | [→](mcps/stdio-proxy/readme.md) |
-| [playwright](mcps/playwright/readme.md) | Standalone | Browser automation | ⬚ Available | [→](mcps/playwright/readme.md) |
-| [browser-use](mcps/browser-use/readme.md) | Standalone | AI browser automation | ⬚ Available | [→](mcps/browser-use/readme.md) |
+| [playwright](mcps/playwright/readme.md) | Standalone | Browser automation | ✅ Running | [→](mcps/playwright/readme.md) |
+| [browser-use](mcps/browser-use/readme.md) | Standalone | AI browser automation | ✅ Running | [→](mcps/browser-use/readme.md) |
 | [hass-mcp](mcps/hass-mcp/readme.md) | Standalone | Home Assistant | ⬚ Available | [→](mcps/hass-mcp/readme.md) |
 | [amazon-orders](mcps/amazon-orders/readme.md) | Host bridge | Amazon order history, tracking, invoices, transactions. `find_charge` resolves a card charge to its order and items. | ✅ Running | [→](mcps/amazon-orders/readme.md) |
+| [fantastical](mcps/fantastical/readme.md) | Host bridge | Calendar | ✅ Running | [→](mcps/fantastical/readme.md) |
+| [flair-mcp](mcps/flair-mcp/readme.md) | Standalone | Flair smart vents and schedules | ✅ Running | [→](mcps/flair-mcp/readme.md) |
+| [neko](mcps/neko/README.md) | Standalone | Signed-in browser (`playwright-personal`) and its downloads (`downloads-personal`) | ✅ Running | [→](mcps/neko/README.md) |
+| [paperless](mcps/paperless/readme.md) | Standalone | Document archive, read-only through mcpx | ✅ Running | [→](mcps/paperless/readme.md) |
+| [playwright-chrome](mcps/playwright-chrome/README.md) | Host bridge | Your everyday Chrome | ✅ Running | [→](mcps/playwright-chrome/README.md) |
+| [slack-mcp](mcps/slack-mcp/readme.md) | Standalone | Agents' Slack workspace | ✅ Running | [→](mcps/slack-mcp/readme.md) |
+| [adb-mcp](mcps/adb-mcp/readme.md) | Standalone | Adobe Photoshop | ⬚ Available | [→](mcps/adb-mcp/readme.md) |
+| [sonarqube](mcps/sonarqube/) | Standalone | SonarCloud issues and quality gates | ⬚ Available | [compose file](mcps/sonarqube/docker-compose.yml) |
 
 ### Platform Services
 
@@ -376,7 +393,8 @@ Standalone MCPs run as their own containers on `ai-shared`. stdio MCPs run insid
 | ------- | ----------- | ------ | ---- |
 | [Context Lens](platform/context-lens/README.md) | LLM API interception proxy + context window analysis UI | ✅ Running | [→](platform/context-lens/README.md) |
 | [Watchtower](platform/watchtower/) | Label-based auto image updates (24h poll) | ✅ Running | [→](platform/watchtower/) |
-| [Observability](platform/observability/readme.md) | Prometheus, Grafana, Jaeger, OTel Collector | ⬚ Available | [→](platform/observability/readme.md) |
+| [Observability](platform/observability/readme.md) | Prometheus, Grafana, Jaeger, OTel Collector | ✅ Running | [→](platform/observability/readme.md) |
+| [Reverse proxy](platform/reverse-proxy/readme.md) | nginx hostname routing for `*.localhost` | ✅ Running | [→](platform/reverse-proxy/readme.md) |
 | [Langfuse](platform/langfuse/README.md) | LLM observability, prompts, evals (includes postgres, redis, clickhouse, minio) | ⬚ Available | [→](platform/langfuse/README.md) |
 
 ### Clients
@@ -385,9 +403,10 @@ See [clients/readme.md](clients/readme.md) for configuration.
 
 | Client | Config |
 | ------ | ------ |
-| VS Code Copilot | [copilot/](clients/copilot/) |
-| Claude Desktop | [claude/](clients/claude/) |
-| Cline | [cline/](clients/cline/) |
+| Claude Desktop | [claude-desktop/](clients/claude-desktop/) |
+| Goose | [goose/](clients/goose/) |
+| Kilo Code | [kilocode/](clients/kilocode/) |
+| Claude Code, Copilot, OpenCode, VS Code | [clients/readme.md](clients/readme.md) |
 
 ### Host-side Code Tools
 
@@ -477,7 +496,7 @@ docker compose up -d
 | agentgateway MCP | `http://localhost:3847/mcp` |
 | agentgateway Admin UI | `http://localhost:15001/ui` |
 | mcpx MCP | `http://localhost:9000/mcp` |
-| mcpx Control Plane | `http://localhost:5173` |
+| mcpx Control Plane | `http://127.0.0.1:15173/dashboard` (off by default: [mcpx readme](mcps/mcpx/readme.md)) |
 | Context Lens | `http://localhost:4041` |
 | Grafana | `http://localhost:3000` (admin/admin) |
 | Langfuse | `http://localhost:3100` (create account on first visit) |
@@ -502,23 +521,26 @@ Single sorted reference. `Stack` is the compose project the port belongs to; int
 | 4041 | HTTP | context-lens | context-lens | Web UI + ingest API |
 | 4317 | gRPC | OTel Collector | observability | OTLP (internal, Docker network) |
 | 4318 | HTTP | OTel Collector | observability | OTLP (internal, Docker network) |
-| 5173 | HTTP | mcpx | mcpx | Control Plane dashboard |
 | 5175 | HTTP | context-lens | context-lens | Vite dev server (dev mode only, remapped from 5173) |
 | 5443 | HTTPS | nginx-ssl | mcpx | TLS-wrapped Control Plane |
 | 6333 | HTTP | qdrant | qdrant-mcp | Vector DB REST API |
 | 6334 | gRPC | qdrant | qdrant-mcp | Vector DB gRPC API |
-| 7007 | SSE/MCP | playwright | shared MCP | Standalone container (`mcps/playwright/`) — available |
+| 7007 | SSE/MCP | playwright | shared MCP | Standalone container (`mcps/playwright/`) |
 | 7008 | HTTP/MCP | context7 | shared MCP | Library documentation MCP |
 | 7010 | HTTP | hass-mcp | shared MCP | Home Assistant MCP — available |
-| 7011 | SSE/MCP | browser-use | shared MCP | AI browser automation — available |
+| 7011 | SSE/MCP | browser-use | shared MCP | AI browser automation |
 | 7012 | SSE/MCP | monarch-money | shared MCP | Personal finance MCP (cookie-auth fork) |
 | 7013 | MCP (streamable HTTP, loopback) | fantastical | host bridge | Calendar — LaunchAgent on the host, not a container |
 | 7014 | SSE/MCP | amazon-orders | host bridge | Amazon order history — LaunchAgent on the host, not a container |
 | 7015 | SSE/MCP | paperless | shared MCP | Document archive MCP (read-only exposure) |
+| 7016 | SSE/MCP | playwright-personal | neko | Signed-in browser for agents (loopback) |
+| 7017 | SSE/MCP | playwright-chrome | host bridge | Your everyday Chrome (loopback) — runs on the host, not a container |
+| 7018 | HTTP/MCP | flair-mcp | shared MCP | Flair vents; **internal only** |
+| 7019 | HTTP/MCP | slack-mcp | shared MCP | Agents' Slack workspace; **internal only** |
 | 7020 | HTTP | qdrant-mcp | qdrant-mcp | Semantic search MCP |
+| 7021 | HTTP/MCP | downloads-personal | neko | Files the signed-in browser downloaded (loopback) |
 | 7030 | HTTP | stdio-proxy | per-gateway | **Internal only** — stdio→SSE bridge inside each gateway stack |
 | 7040 | HTTP | memory | shared MCP | Knowledge graph MCP (singleton) |
-| 8080 | HTTP | mitmproxy | context-lens | HTTPS forward proxy (Copilot, Codex, etc.) |
 | 8889 | Prometheus | OTel Collector | observability | Span metrics (internal) |
 | 9000 | HTTP/MCP | mcpx | mcpx | **Main MCP endpoint** (SSE + streamable HTTP) |
 | 9001 | HTTP | mcpx | mcpx | Internal webserver |
@@ -529,8 +551,10 @@ Single sorted reference. `Stack` is the compose project the port belongs to; int
 | 9443 | HTTPS | nginx-ssl | mcpx | TLS-wrapped MCP + SSE |
 | 15001 | HTTP | agentgateway | agentgateway | Admin UI (playground & config; internal :15000) |
 | 15020 | Prometheus | agentgateway | agentgateway | Metrics endpoint |
+| 15173 | HTTP | mcpx | mcpx | Control Plane dashboard, off by default |
 | 15443 | HTTPS | nginx-proxy | agentgateway | TLS-wrapped Admin UI |
 | 16686 | HTTP | Jaeger | observability | Trace visualization UI |
+| 18080 | HTTP | mitmproxy | context-lens | HTTPS forward proxy (Copilot, Codex, etc.); `MITMPROXY_PORT` |
 | 61822 | WebSocket | kapture-server | shared MCP | Chrome-extension bridge (standalone container; previously served by mcpx nginx-ssl) |
 
 ## Observability
