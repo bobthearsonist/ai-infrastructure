@@ -16,9 +16,9 @@ All four can message and wake each other. How it works is in `mcps/slack-mcp/rea
 
 What doesn't hold yet: Duet's session is replaced while it sleeps, at least once a day, and then nothing can wake it until somebody opens it.
 
-## Steps left
+## Steps
 
-- [ ] **Listener asks for a new address:** the `address_helpers` setting in `claude-listener`, on the branch `fix/duet-address` of this repository.
+- [x] **Listener asks for a new address:** the `address_helpers` setting in `claude-listener`.
 - [ ] **Turn it on for Duet:** the branch `fix/duet-address` in `nas-provisioning` names the helper, a cloud session called `duet-waker`. The owner chose "Always allow" for its send-message tool. Merge it after the listener change, then update both main checkouts and run `scripts/15-deploy-claude-listener.sh`.
 - [ ] **Test it on the NAS:** a message to Duet while its address is dead gets an answer, and nobody opens Duet. Its address is usually dead in the morning. The log then shows `helper sent`.
 - [ ] **Muse's copy of the skill:** the owner gives Muse the current `SKILL.md` in Muse's own chat, plus one line for its `muse-notes.md`: when it asks an agent something for somebody else, it notes who wants the answer and passes it on. Done when Muse says which files it changed.
