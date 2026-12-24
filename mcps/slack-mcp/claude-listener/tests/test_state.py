@@ -143,6 +143,12 @@ class CoveredTest(Case):
         self.assertEqual(self.queue(ts="200.2", thread_ts="200.0"), "queued")
         self.assertEqual(self.queue(ts="200.3", thread_ts="200.0", text=notice), "covered")
 
+    def test_a_waiting_broadcast_covers_no_replies(self):
+        self.queue(ts="200.0", inbox="cc-y")  # posted in another channel than the inbox's own
+        self.assertEqual(self.queue(ts="200.1", thread_ts="200.0", inbox="cc-y"), "queued")
+        self.queue(ts="300.0")
+        self.assertEqual(self.queue(ts="300.1", thread_ts="300.0"), "covered")
+
 
 class ThreadLimitTest(Case):
     def fill(self, wakes):
