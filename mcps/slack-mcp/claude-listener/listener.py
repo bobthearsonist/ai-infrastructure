@@ -25,6 +25,7 @@ from state import LONGEST_SIGNATURE, State, log
 MESSAGE_SUBTYPES = {None, "bot_message", "file_share", "thread_broadcast"}
 CHANNEL_EVENTS = {"channel_created", "channel_archive", "channel_rename"}
 CHANNEL, TS = re.compile(r"[A-Z0-9]+"), re.compile(r"\d+\.\d+")
+SESSION = re.compile(r"session_[A-Za-z0-9]{1,64}")
 GONE = {"channel_not_found", "is_archived", "not_in_channel", "thread_not_found"}
 # About the app and not about one channel or thread, so everything waits until a person has repaired it.
 REFUSED = {"account_inactive", "invalid_auth", "missing_scope", "not_authed", "token_expired",
@@ -112,6 +113,14 @@ def to_message(channel, name, item):
                    posted_by)
 
 
+def address_helpers(config):
+    helpers = config.get("address_helpers", {})
+    for inbox, session in helpers.items():
+        if not SESSION.fullmatch(session):
+            raise ValueError(f"address_helpers: the value for {inbox} is not a session ID")
+    return helpers
+
+
 class Listener:
     """`handle` and what it calls run in the receiving thread, `work` and what it calls in the second one."""
 
@@ -119,7 +128,7 @@ class Listener:
         self.config, self.state, self.slack, self.now, self.sleep = config, state, slack, now, sleep
         self.place = config["place"].lower()
         self.places = [place.lower() for place in config.get("places", ())]
-        self.worker = worker(state, self.place, self.notify, self.owner_notice)
+        self.worker = worker(state, self.place, self.notify, self.owner_notice, address_helpers(config))
         self.alive, self.last_frame = pathlib.Path(folder) / "alive", 0
         self.missed = False  # an event couldn't be saved
         self.switched_off = False  # Socket Mode, in the settings of the Slack app

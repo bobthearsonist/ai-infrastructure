@@ -117,3 +117,18 @@ def wake_text(message, inbox, last):
     if last:
         lines.append("This is the last time this thread wakes you. Later replies won't, so finish it now.")
     return "\n".join(lines)
+
+
+def address_request(inbox, place):
+    """What a helper passes on, word for word, to the agent whose address no longer works."""
+    return "\n".join([
+        f"To the agent of #{inbox}, from {SERVICE}, the script that passes Slack messages on to you.",
+        "",
+        f"Your address in #{inbox} no longer works, because that session has ended. Please post your current "
+        "one there, as a new top-level message with these two lines:",
+        "",
+        f"from {inbox}:",
+        f"address: <your session ID> {place}",
+        "",
+        "Messages are waiting for you, and arrive once it is there.",
+    ])

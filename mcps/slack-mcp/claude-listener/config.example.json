@@ -4,5 +4,6 @@
   "notice_channel": "C…",
   "owner": "U…",
   "report_missing_address": [],
-  "places": ["cloud"]
+  "places": ["cloud"],
+  "address_helpers": {}
 }

@@ -12,8 +12,9 @@ from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import delivery  # noqa: E402
-from delivery import DAY, SIGNED_OUT_PAUSE, Outcome, SignIn, Worker, send, sign_in  # noqa: E402
-from routing import Message  # noqa: E402
+from delivery import (  # noqa: E402
+    DAY, NEW_ADDRESS_WAIT, REASONS, SIGNED_OUT_PAUSE, Outcome, SignIn, Worker, send, sign_in)
+from routing import Message, address_request  # noqa: E402
 from state import MAX_WAKES_PER_THREAD, State  # noqa: E402
 
 # Stands in for the claude command: notes how it was called and answers from files next to it.
@@ -114,12 +115,15 @@ class Crash(BaseException):
 
 
 class WorkerCase(unittest.TestCase):
+    helpers = {}
+
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.path, self.time = pathlib.Path(folder.name) / "state.db", 1_000_000.0
         # Each send takes the next outcome; the last one repeats. A function runs during the send.
         self.outcomes, self.sent, self.notices, self.owner = [Outcome("sent")], [], [], []
+        self.texts = []
         self.status = SignIn(True, None)
         self.output = io.StringIO()
         captured = contextlib.redirect_stderr(self.output)
@@ -131,11 +135,12 @@ class WorkerCase(unittest.TestCase):
     def restart(self):
         self.state = State(self.path, now=lambda: self.time)
         self.addCleanup(self.state.close)
-        self.worker = Worker(self.state, "cloud", self.notify, self.owner.append, send=self.send,
-                             sign_in=lambda: self.status, now=lambda: self.time)
+        self.worker = Worker(self.state, "cloud", self.notify, self.owner.append, helpers=self.helpers,
+                             send=self.send, sign_in=lambda: self.status, now=lambda: self.time)
 
     def send(self, session, text):
         self.sent.append(session)
+        self.texts.append(text)
         outcome = self.outcomes.pop(0) if len(self.outcomes) > 1 else self.outcomes[0]
         return outcome() if callable(outcome) else outcome
 
@@ -272,6 +277,185 @@ class DeliveryTest(WorkerCase):
         self.assertEqual(self.worker.run_due(), self.time + 30)
         self.assertEqual(len(self.sent), 2)
         self.assertNotIn("private", self.output.getvalue())
+
+
+class HelperTest(WorkerCase):
+    """The session of cc-x has ended, and a helper can ask for its new address."""
+
+    helpers = {"cc-x": "session_h"}
+
+    def setUp(self):
+        super().setUp()
+        self.answers = {"session_a": Outcome("gone"), "session_h": Outcome("sent"),
+                        "session_b": Outcome("sent")}
+        self.outcomes = [self.answer]
+
+    def answer(self):
+        outcome = self.answers[self.sent[-1]]
+        return outcome() if callable(outcome) else outcome
+
+    def crash(self):
+        raise Crash
+
+    def test_an_address_announced_meanwhile_comes_first(self):
+        self.answers["session_a"] = self.announce("session_b", "cloud", "200.0", Outcome("gone"))
+        self.queue()
+        self.assertEqual(self.worker.run_due(), self.time)
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, self.notices), (["session_a", "session_b"], []))
+
+    def test_the_helper_gets_one_fixed_text_for_all_messages_that_wait(self):
+        until = self.time + NEW_ADDRESS_WAIT
+        self.queue()
+        self.queue(ts="100.2")
+        self.assertEqual(self.worker.run_due(), until)
+        self.time += 60
+        self.restart()
+        self.queue(ts="100.3")
+        self.assertEqual(self.worker.run_due(), until, "the deadline stays")
+        self.time = until - 1
+        self.assertEqual(self.worker.run_due(), until)
+        self.assertEqual((self.sent, self.notices), (["session_a", "session_h"], []))
+        self.assertEqual(self.texts[1], address_request("cc-x", "cloud"))
+        self.assertEqual({delivery.attempt for delivery in self.state.due(until)}, {0})
+        self.assertIn("helper sent cc-x C1 100.1", self.output.getvalue())
+        self.assertNotIn("private", self.output.getvalue())
+
+    def test_a_new_address_is_used_at_once(self):
+        self.queue()
+        self.queue(ts="100.2")
+        self.worker.run_due()
+        self.time += 1
+        self.restart()
+        self.state.set_address("cc-x", "session_b", "cloud", "200.0")
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, self.notices),
+                         (["session_a", "session_h", "session_b", "session_b"], []))
+        self.assertTrue(self.texts[2].startswith("Slack message for cc-x"))
+
+    def test_an_old_address_read_again_changes_nothing(self):
+        self.queue()
+        until = self.worker.run_due()
+        self.state.set_address("cc-x", "session_0", "cloud", "0.5")
+        self.state.set_address("cc-x", "session_a", "cloud", "1.0")
+        self.assertEqual(self.worker.run_due(), until)
+        self.assertEqual(self.sent, ["session_a", "session_h"])
+
+    def test_a_session_that_moved_elsewhere_ends_the_wait(self):
+        self.queue()
+        self.worker.run_due()
+        self.state.set_address("cc-x", "session_b", "desk", "200.0")
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual([text for *_, text in self.notices], [f"Not delivered to cc-x: {REASONS['moved']}"])
+
+    def test_without_an_answer_each_sender_is_told_once_and_a_new_message_asks_again(self):
+        self.queue()
+        self.queue(ts="100.2")
+        self.time = self.worker.run_due()
+        self.restart()
+        self.assertIsNone(self.worker.run_due())
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual(self.sent, ["session_a", "session_h"])
+        self.assertEqual([thread for _, thread, _ in self.notices], ["100.1", "100.2"])
+        self.assertEqual({text for *_, text in self.notices},
+                         {f"Not delivered to cc-x: {REASONS['unanswered']}"})
+        self.assertIn("no new address cc-x C1 100.1", self.output.getvalue())
+        self.queue(ts=f"{self.time}")
+        self.assertEqual(self.worker.run_due(), self.time + NEW_ADDRESS_WAIT)
+        self.assertEqual((self.sent, len(self.notices)), (["session_a", "session_h"] * 2, 2))
+
+    def test_a_notice_that_fails_at_the_deadline_asks_nobody_again(self):
+        self.queue()
+        self.time = self.worker.run_due()
+        with mock.patch.object(self.worker, "notify", side_effect=ConnectionError):
+            for _ in range(5):
+                self.time = self.worker.run_due()
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, len(self.notices)), (["session_a", "session_h"], 1))
+
+    def test_an_answer_that_has_ended_too_is_not_asked_about_again(self):
+        self.answers["session_b"] = Outcome("gone")
+        self.queue()
+        until = self.worker.run_due()
+        self.time += 60
+        self.state.set_address("cc-x", "session_b", "cloud", "200.0")
+        self.assertEqual(self.worker.run_due(), until)
+        self.assertEqual(self.worker.run_due(), until)
+        self.time = until
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, len(self.notices)), (["session_a", "session_h", "session_b"], 1))
+
+    def test_an_answer_that_ends_after_the_deadline_is_not_asked_about_for_the_same_message(self):
+        self.queue()
+        until = self.worker.run_due()
+        self.answers["session_b"] = Outcome("retry")
+        self.state.set_address("cc-x", "session_b", "cloud", "200.0")
+        while self.time < until:
+            self.time = self.worker.run_due()
+        self.answers["session_b"] = Outcome("gone")
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent.count("session_h"), len(self.notices)), (1, 1))
+
+    def test_a_helper_that_cannot_be_reached_leaves_it_at_the_notice(self):
+        def broken():
+            raise ValueError("private words")
+        outcomes = [Outcome(kind, "some detail")
+                    for kind in ("gone", "refused", "signed_out", "old_sign_in", "retry")]
+        for number, outcome in enumerate([*outcomes, broken], 1):
+            with self.subTest(outcome=outcome):
+                self.answers["session_h"] = outcome
+                self.queue(ts=f"100.{number}")
+                self.assertIsNone(self.worker.run_due())
+                self.assertEqual(self.sent, ["session_a", "session_h"] * number)
+                self.assertEqual(len(self.notices), number)
+                self.assertEqual(self.notices[-1][2], f"Not delivered to cc-x: {REASONS['gone']}")
+        for line in ("gone cc-x C1 100.1", "helper gone cc-x C1 100.1 some detail",
+                     "helper refused cc-x C1 100.2", "helper retry cc-x C1 100.6 ValueError"):
+            self.assertIn(line, self.output.getvalue())
+        self.assertNotIn("private", self.output.getvalue())
+        self.assertEqual(self.owner, [])
+
+    def test_a_notice_never_asks_the_helper(self):
+        notice = "from claude-listener: Not delivered"
+        self.queue(text=notice)
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, self.notices), (["session_a"], []))
+        self.queue(ts="100.2")
+        self.time = self.worker.run_due()
+        self.queue(ts="100.3", text=notice)
+        self.queue(ts=f"{self.time}", text=notice)
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, len(self.notices)),
+                         (["session_a", "session_a", "session_h", "session_a"], 1))
+
+    def test_only_inboxes_with_a_helper_wait(self):
+        self.helpers = {"cc-y": "session_h"}
+        self.restart()
+        self.queue()
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual((self.sent, len(self.notices)), (["session_a"], 1))
+
+    def test_a_helper_taken_out_of_the_config_ends_the_wait_as_before(self):
+        self.queue()
+        self.time = self.worker.run_due()
+        self.helpers = {}
+        self.restart()
+        self.assertIsNone(self.worker.run_due())
+        self.assertEqual(self.sent, ["session_a", "session_h", "session_a"])
+        self.assertEqual([text for *_, text in self.notices], [f"Not delivered to cc-x: {REASONS['gone']}"])
+
+    def test_a_crash_while_asking_or_before_noting_it_asks_again(self):
+        self.answers["session_h"] = self.crash
+        self.queue()
+        with self.assertRaises(Crash):
+            self.worker.run_due()
+        self.restart()
+        self.answers["session_h"] = Outcome("sent")
+        with mock.patch.object(self.state, "wait_until", side_effect=Crash), self.assertRaises(Crash):
+            self.worker.run_due()
+        self.restart()
+        self.assertEqual(self.worker.run_due(), self.time + NEW_ADDRESS_WAIT)
+        self.assertEqual((self.sent, self.notices), (["session_a", "session_h"] * 2, []))
 
 
 class NothingIsLostTest(WorkerCase):

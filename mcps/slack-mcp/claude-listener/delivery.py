@@ -7,12 +7,13 @@ import time
 from datetime import datetime, timezone
 from typing import NamedTuple
 
-from routing import wake_text
+from routing import address_request, wake_text
 from state import log
 
 TIMEOUT = 60
 RETRY_AFTER = (30, 2 * 60, 10 * 60)
 SIGNED_OUT_PAUSE = 5 * 60
+NEW_ADDRESS_WAIT = 5 * 60
 DAY = 24 * 3600
 REMIND_AT_DAYS = (1, 5)
 
@@ -25,6 +26,8 @@ KNOWN_FAILURES = (
 )
 REASONS = {
     "gone": "its session has ended. A new session has to announce its address first.",
+    "unanswered": "its session has ended, and no working address came within "
+                  f"{NEW_ADDRESS_WAIT // 60} minutes of asking for a new one. Send it again later.",
     "refused": "its session only accepts messages from a trusted device.",
     "retry": f"it could not be reached in {len(RETRY_AFTER) + 1} attempts. Send it again later.",
     "moved": "it closed or moved elsewhere before this reached it. If nothing answers here, send it again.",
@@ -93,15 +96,25 @@ def sign_in():
 
 
 class Worker:
-    """Delivers what State has queued. `notify` and `owner_notice` must raise when they can't post."""
+    """Delivers what State has queued. `notify` and `owner_notice` must raise when they can't post.
 
-    def __init__(self, state, place, notify, owner_notice, send=send, sign_in=sign_in, now=time.time):
+    `helpers` maps an inbox to a session that can ask its agent for a new address.
+    """
+
+    def __init__(self, state, place, notify, owner_notice, helpers=None, send=send, sign_in=sign_in,
+                 now=time.time):
         self.state, self.place, self.notify, self.owner_notice = state, place, notify, owner_notice
+        self.helpers = helpers or {}
         self.send, self.sign_in, self.now = send, sign_in, now
         self.paused_until, self.paused = 0, {}  # everything, and single inboxes
 
     def run_due(self):
         """Deliver what is due; returns when to run next, or None if nothing is waiting."""
+        for inbox in self.helpers:
+            ended, until = self.asked(inbox)
+            address = self.state.address(inbox)
+            if self.now() < until and address and address.ts != ended:
+                self.state.bring_forward(inbox, until)
         for delivery in self.state.due(self.now()):
             if self.now() < self.paused_until:
                 break
@@ -124,6 +137,16 @@ class Worker:
                 # Not finished, because it woke nobody here and mustn't use up the thread's wakes.
                 self.state.fail(delivery.id, "elsewhere")
             return
+        ended, until = self.asked(inbox)
+        if address.ts == ended:
+            if self.now() < until:
+                self.state.wait_until(delivery.id, until)
+                return
+            # A message posted since then is new, and asks again.
+            if float(message.ts) < until:
+                log("no new address", inbox, message.channel, message.ts)
+                self.give_up(delivery, "unanswered")
+                return
         if self.now() < self.paused.get(inbox, 0):
             self.state.wait_until(delivery.id, self.paused[inbox])
             return
@@ -153,10 +176,35 @@ class Worker:
         elif self.state.address(inbox) != address:
             # A new address was announced during this attempt.
             self.state.retry_at(delivery.id, self.now())
-        else:
+        elif outcome.kind != "gone" or not self.wait_for_address(delivery, address):
             self.give_up(delivery, outcome.kind)
         if outcome.kind != "retry":
             self.forget_told("signed_out")
+
+    def asked(self, inbox):
+        """When a helper was last asked: the time of the address that had ended, and how long to wait."""
+        saved = self.state.get(f"asked {inbox}") if inbox in self.helpers else None
+        return json.loads(saved) if saved else (None, 0)
+
+    def wait_for_address(self, delivery, ended):
+        """Have a helper ask for a new address; returns False if there is nothing to wait for."""
+        message, inbox = delivery.message, delivery.inbox
+        _, until = self.asked(inbox)
+        if self.now() >= until:
+            if inbox not in self.helpers or message.is_notice or float(message.ts) < until:
+                return False
+            try:
+                outcome = self.send(self.helpers[inbox], address_request(inbox, self.place))
+            except Exception as error:
+                outcome = Outcome("retry", type(error).__name__)
+            log("helper", outcome.kind, inbox, message.channel, message.ts, outcome.detail)
+            if outcome.kind != "sent":
+                return False
+            until = self.now() + NEW_ADDRESS_WAIT
+        # An answer that has ended too gets no more time, or wrong answers could go on forever.
+        self.state.set(f"asked {inbox}", json.dumps([ended.ts, until]))
+        self.state.wait_until(delivery.id, until)
+        return True
 
     def give_up(self, delivery, kind):
         """Tell the sender, then close the delivery, so a crash in between can't lose the notice."""
