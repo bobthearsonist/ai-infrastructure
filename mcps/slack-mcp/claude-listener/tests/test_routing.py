@@ -4,7 +4,8 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from routing import (  # noqa: E402
-    SERVICE, Message, announcement, inbox_of, parse_address, recipients, sign_as, signature, wake_text)
+    SERVICE, Message, address_request, announcement, inbox_of, parse_address, recipients, sign_as, signature,
+    wake_text)
 
 INBOXES = ["to-duet", "to-muse", "cc-garden", "cc-kitchen"]
 BROADCAST = "CALL"
@@ -258,6 +259,19 @@ class WakeTextTest(unittest.TestCase):
     def test_starts_with_fixed_words(self):
         # The text is a command argument, and a leading "-" or "/" would mean something else there.
         self.assertTrue(wake_text(message(), "--help", False).startswith("Slack message for "))
+
+
+class AddressRequestTest(unittest.TestCase):
+    def test_what_it_asks_for_counts_as_an_address(self):
+        for inbox in ("to-duet", "cc-garden"):
+            with self.subTest(inbox):
+                text = address_request(inbox, "cloud")
+                self.assertIn(f"#{inbox}", text)
+                self.assertIn(SERVICE, text.splitlines()[0])
+                post = text[text.index(f"from {inbox}:"):].split("\n\n")[0]
+                post = post.replace("<your session ID>", "session_0123abc")
+                self.assertEqual(announcement(message(post, channel_name=inbox)),
+                                 ("session_0123abc", "cloud"))
 
 
 if __name__ == "__main__":

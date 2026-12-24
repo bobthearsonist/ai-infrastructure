@@ -107,6 +107,16 @@ class QueueTest(Case):
         self.time = 1040
         self.assertEqual([delivery.attempt for delivery in self.due()], [1], "waiting is not an attempt")
 
+    def test_only_what_an_inbox_has_waiting_until_then_is_brought_forward(self):
+        for ts, inbox, when in (("1.0", "cc-x", 1300.25), ("2.0", "cc-x", 1300.25), ("3.0", "cc-x", 1030),
+                                ("4.0", "cc-y", 1300.25)):
+            self.queue(ts=ts, inbox=inbox)
+            self.state.wait_until(self.due()[-1].id, when)
+        self.state.finish(1)
+        self.state = self.open()
+        self.state.bring_forward("cc-x", 1300.25)
+        self.assertEqual([delivery.message.ts for delivery in self.due()], ["2.0"])
+
 
 class CoveredTest(Case):
     def test_one_waiting_wake_is_enough_for_a_thread(self):

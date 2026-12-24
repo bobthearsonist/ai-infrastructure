@@ -140,7 +140,7 @@ class Case(unittest.TestCase):
         self.listener = listener.Listener(CONFIG, self.state, self.slack, self.folder, worker, now=self.clock)
 
     def deliver(self, session, text):
-        self.woken.append((session, text.split("Message: ")[1].split("\n")[0]))
+        self.woken.append((session, text.partition("Message: ")[2].split("\n")[0]))
         return self.outcomes.get(session, Outcome("sent"))
 
     def hear(self, event):
@@ -737,6 +737,19 @@ class ConfigTest(Case):
             self.open()
         self.assertEqual(self.listener.worker.place, "cloud")
 
+    def test_wrong_address_helpers_stop_it_at_the_start(self):
+        for helpers in (None, "session_0123abc", ["to-duet"], {"to-duet": None},
+                        {"to-duet": ["session_0123abc"]}, {"to-duet": ""}, {"to-duet": "--help"},
+                        {"to-duet": "session_0123abc cloud"}):
+            with (self.subTest(helpers), mock.patch.dict(CONFIG, address_helpers=helpers),
+                  self.assertRaises((AttributeError, TypeError, ValueError))):
+                self.open()
+        example = json.loads((HERE / "config.example.json").read_text(encoding="utf-8"))
+        for helpers in (example["address_helpers"], {"to-duet": "session_0123abc"}):
+            with mock.patch.dict(CONFIG, address_helpers=helpers):
+                self.open()
+            self.assertEqual(self.listener.worker.helpers, helpers)
+
 
 class ChannelTest(Case):
     def joined(self):
@@ -939,6 +952,38 @@ class NoticeTest(Case):
         self.slack.failures["chat.postMessage"] = SlackError("not_in_channel")
         with self.assertRaises(SlackError):
             self.listener.owner_notice("Sign in again.")
+
+
+class HelperTest(Case):
+    """The session of to-duet has ended, and a helper can reach the one that took its place."""
+
+    def setUp(self):
+        super().setUp()
+        with mock.patch.dict(CONFIG, address_helpers={"to-duet": "session_helper"}):
+            self.open()
+        self.start()
+        self.slack.post("CDUET", "from Duet: hello\naddress: session_old cloud")
+        self.settle()
+        self.outcomes["session_old"] = Outcome("gone")
+
+    def test_a_message_reaches_the_new_session_as_soon_as_it_has_an_address(self):
+        ts = self.slack.post("CDUET", "from cc-task: private words")
+        self.settle()
+        self.assertEqual(self.woken, [("session_old", ts), ("session_helper", "")])
+        self.slack.post("CDUET", "from to-duet:\naddress: session_new cloud")
+        self.settle()
+        self.assertEqual(self.woken[2:], [("session_new", ts)])
+        self.assertEqual(self.notices(), [])
+        self.assertNotIn("private", str(self.logged))
+
+    def test_without_an_address_the_sender_is_told_once_and_that_starts_no_loop(self):
+        ts = self.slack.post("CDUET", "from cc-task: hi")
+        self.settle()
+        self.keep_trying(delivery.NEW_ADDRESS_WAIT - MINUTE)
+        self.assertEqual(self.notices(), [])
+        self.keep_trying(HOUR)
+        self.assertEqual([notice["thread_ts"] for notice in self.notices()], [ts])
+        self.assertEqual([session for session, _ in self.woken].count("session_helper"), 1)
 
 
 class FakeSocket:

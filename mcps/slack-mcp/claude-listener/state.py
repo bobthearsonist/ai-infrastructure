@@ -164,6 +164,10 @@ class State:
         """Like retry_at, but without using up an attempt."""
         self.write("UPDATE deliveries SET due = ? WHERE id = ?", when, id)
 
+    def bring_forward(self, inbox, due):
+        """Make what an inbox has waiting until this time due now."""
+        self.write("UPDATE deliveries SET due = 0 WHERE inbox = ? AND due = ? AND closed IS NULL", inbox, due)
+
     def finish(self, id):
         self.write("UPDATE deliveries SET closed = ? WHERE id = ?", self.now(), id)
 

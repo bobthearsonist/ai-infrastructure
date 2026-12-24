@@ -46,6 +46,7 @@ Two things to know:
 | Case | What happens |
 |---|---|
 | The session was archived, or accepts only trusted devices | The listener says so in the message's thread |
+| The session was archived, and its inbox has a [helper](#helper-sessions) | It asks the helper for the new address. The message waits up to 5 minutes for it and goes out as soon as it is there. If none that works comes, or the helper can't be reached, the listener says in the message's thread that it wasn't delivered |
 | Claude can't be reached | It tries again after 30 seconds, 2 minutes and 10 minutes, then says so in the thread. If it can't reach Slack either, it goes on trying every 10 minutes |
 | A message in the broadcast channel can't be delivered to an inbox | Only the log says so, because a notice for each ended session would flood the thread |
 | Claude is signed out | It tells the owner once. Messages wait and go out within 5 minutes after signing in again |
@@ -87,6 +88,30 @@ Copy `config.example.json` to `config.json`:
 | `owner` | The owner's Slack user ID |
 | `report_missing_address` | Channel names, or how they start, for which this copy reports a missing address. Fill it in for one copy only, such as the one on the NAS: `["to-duet", "cc-"]`. With more, senders get the same notice twice |
 | `places` | Every place that has a copy, for example `["cloud", "desk"]`. Only the copy that reports needs it: it treats an address at any other place as missing. Without it, a misspelled place goes unnoticed. Add each new computer here |
+| `address_helpers` | Optional. For each inbox that has a [helper](#helper-sessions), the helper's session ID: `{"to-duet": "session_…"}`. Fill it in for the copy that serves the inbox's sessions |
+
+## Helper sessions
+
+Some agents run in sessions that are archived and replaced while the agent sleeps. The agent can't announce
+its new address, because nothing wakes it at the old one. A helper gets around that: it is another cloud
+session of the owner's that can look up the agent's current session and send it a message.
+
+When a message can't be delivered because the session has ended, the listener sends the helper one fixed text,
+which asks the agent to post its current address. It contains nothing from the Slack message. All messages for
+that inbox then wait for the same 5 minutes, and the helper isn't asked again during that time.
+
+A helper needs two things:
+
+- Instructions to pass on what `claude-listener` sends it, word for word, to the agent's current session.
+- "Always allow" for its send-message tool, chosen by the owner in that session. Otherwise each request waits
+  there until the owner approves it.
+
+The listener can't see whether the helper passed a request on, only that it arrived. If the helper is stuck,
+for example at such an approval, senders are told after 5 minutes that their message wasn't delivered. The next
+new message asks again. An address that comes later still counts, but only for messages sent from then on.
+
+The log shows `helper sent` when a request reached the helper, `no new address` when no answer came in time,
+and `helper` with the reason when the helper itself couldn't be reached.
 
 ## Install on a NAS
 
