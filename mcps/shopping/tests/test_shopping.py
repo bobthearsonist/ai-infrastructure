@@ -364,9 +364,17 @@ def health(sources: str) -> subprocess.CompletedProcess:
 def test_health_check(running):
     assert healthcheck.list_tools() == exposed(LOCAL)
     assert health(",".join(LOCAL)).returncode == 0
-    failed = health("guns,shop")
-    assert failed.returncode == 1
-    assert "shop is missing" in failed.stderr and "guns" not in failed.stderr
+    remote_down = health("guns,shop")
+    assert remote_down.returncode == 0
+    assert "shop is missing" in remote_down.stdout and "guns" not in remote_down.stdout
+
+
+def test_health_check_fails_without_a_bundled_source(running, monkeypatch):
+    listed = healthcheck.list_tools() - exposed(["guns"])
+    monkeypatch.setattr("healthcheck.list_tools", lambda: listed)
+    monkeypatch.setenv("SOURCES", "guns,shop")
+    with pytest.raises(SystemExit, match="guns is missing"):
+        healthcheck.main()
 
 
 @pytest.mark.parametrize(

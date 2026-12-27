@@ -79,8 +79,9 @@ through the proxy, and the hosts above are the allowlist it needs.
 
 ## Check it
 
-The health check makes a real `tools/list` request and fails if any enabled source is missing,
-because a dead source only makes its own tools disappear:
+The health check makes a real `tools/list` request, because a dead source only makes its own
+tools disappear. It fails if a bundled source is missing. A missing remote source is only named: a
+restart can't bring a shop back, and an outage there must not block a deploy.
 
 ```bash
 docker exec shopping-mcp python /opt/shopping/healthcheck.py
