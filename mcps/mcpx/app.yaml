@@ -38,6 +38,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - shopping
         - slack-agent-comms
     claude-desktop:
       _type: default-block
@@ -62,6 +63,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - shopping
     vscode-copilot:
       _type: default-block
       consumerGroupKey: vscode-copilot
@@ -115,6 +117,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - shopping
         - slack-agent-comms
     # Muse Code, through clients/claude-desktop/mcpx-bridge with tag `muse`: the
     # copilot-cli list plus the agents' Slack workspace.
@@ -139,6 +142,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - shopping
         - slack-agent-comms
     opencode:
       _type: default-block
@@ -163,6 +167,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - shopping
     cline:
       _type: default-block
       consumerGroupKey: cline
@@ -460,6 +465,49 @@ toolGroups:
         - channels_set_topic
         - channels_archive
         - users_list
+  # Product search, offers and shipping prices (mcps/shopping). Explicit list, never "*". The
+  # server has no paying, account or order tools either; this is a second layer.
+  - name: shopping
+    services:
+      shopping:
+        - shop_search_catalog
+        - shop_lookup_catalog
+        - shop_get_product
+        - shop_ask_business
+        - shop_create_checkout
+        - shop_get_checkout
+        - shop_update_checkout
+        - shopsavvy_product_lookup
+        - shopsavvy_product_search
+        - shopsavvy_product_offers
+        - shopsavvy_product_offers_retailer
+        - shopsavvy_product_price_history
+        - channel3_search_products
+        - channel3_get_products
+        - nhtsa_decode_vin
+        - nhtsa_get_safety_ratings
+        - nhtsa_get_vehicle_safety
+        - nhtsa_lookup_vehicles
+        - nhtsa_search_bulletins
+        - nhtsa_search_complaints
+        - nhtsa_search_investigations
+        - nhtsa_search_recalls
+        - guns_cost_per_round
+        - guns_find_price_comparison_pages
+        - guns_identify_firearm_model
+        - guns_list_supported
+        - guns_lookup_caliber
+        - guns_parse_product_title
+        - rockauto_browse_category
+        - rockauto_get_part_details
+        - rockauto_get_parts
+        - rockauto_list_categories
+        - rockauto_list_engines
+        - rockauto_list_makes
+        - rockauto_list_models
+        - rockauto_list_years
+        - rockauto_search_part_number
+        - rockauto_search_parts
 # Requires x-lunar-api-key on MCP (/mcp, /sse) and REST control-plane routes.
 # The key comes from AUTH_KEY (secrets/mcpx-auth.env). Consumer tags below are
 # client-supplied labels, not identities: the key is the actual boundary.

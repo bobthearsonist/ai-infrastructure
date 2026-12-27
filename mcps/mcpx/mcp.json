@@ -112,6 +112,11 @@
       "url": "http://slack-mcp:7019/servers/slack-admin/mcp",
       "type": "streamable-http",
       "icon": "#611F69"
+    },
+    "shopping": {
+      "url": "http://host.docker.internal:7022/mcp",
+      "type": "streamable-http",
+      "icon": "#5A31F4"
     }
   }
 }
