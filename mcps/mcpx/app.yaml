@@ -39,6 +39,7 @@ permissions:
         - browser-personal
         - browser-chrome
         - slack-agent-comms
+        - test-evidence
     claude-desktop:
       _type: default-block
       consumerGroupKey: claude-desktop
@@ -62,6 +63,7 @@ permissions:
         - flair-write
         - browser-personal
         - browser-chrome
+        - test-evidence
     vscode-copilot:
       _type: default-block
       consumerGroupKey: vscode-copilot
@@ -78,6 +80,7 @@ permissions:
         - browser
         - creative
         - code-quality
+        - test-evidence
     vscode-insiders-copilot:
       _type: default-block
       consumerGroupKey: vscode-insiders-copilot
@@ -94,6 +97,7 @@ permissions:
         - browser
         - creative
         - code-quality
+        - test-evidence
     copilot-cli:
       _type: default-block
       consumerGroupKey: copilot-cli Profile
@@ -116,6 +120,7 @@ permissions:
         - browser-personal
         - browser-chrome
         - slack-agent-comms
+        - test-evidence
     # Muse Code, through clients/claude-desktop/mcpx-bridge with tag `muse`: the
     # copilot-cli list plus the agents' Slack workspace.
     muse:
@@ -344,6 +349,25 @@ toolGroups:
   - name: code-quality
     services:
       sonarqube: "*"
+  - name: test-evidence
+    services:
+      # Read tools only. The server also offers save_* and delete_* tools for
+      # sources, dashboards, alerts and webhooks; new upstream tools stay hidden
+      # until listed here.
+      clickstack:
+        - clickstack_list_sources
+        - clickstack_describe_source
+        - clickstack_describe_table
+        - clickstack_search
+        - clickstack_table
+        - clickstack_timeseries
+        - clickstack_sql
+        - clickstack_service_health
+        - clickstack_event_patterns
+        - clickstack_event_deltas
+        - clickstack_emerging_signals
+        - clickstack_trace_waterfall
+        - clickstack_trace_top_time_consuming_ops
   - name: personal-finance
     services:
       monarch-money:
@@ -480,4 +504,6 @@ targetServerAttributes:
   mermaid:
     inactive: false
   sonarqube:
+    inactive: false
+  clickstack:
     inactive: false
