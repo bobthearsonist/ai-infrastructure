@@ -1,0 +1,31 @@
+services:
+  shopping-mcp:
+    build: .
+    image: shopping-mcp:local
+    container_name: shopping-mcp
+    restart: unless-stopped
+    mem_limit: 768m
+    pids_limit: 256
+    labels:
+      # Locally built image; there is nothing for watchtower to pull.
+      - "com.centurylinklabs.watchtower.enable=false"
+    environment:
+      # Which sources run, comma separated. Empty means all of them; see readme.md.
+      SOURCES: ${SOURCES:-}
+    ports:
+      - "127.0.0.1:7022:7022"
+    # Its own network, never ai-shared: this container reads untrusted web text, and anything on
+    # ai-shared can take over mcpx (see "Security" in mcps/mcpx/readme.md).
+    networks:
+      - shopping
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # The health check is in the Dockerfile, so the edge gets the same one.
+
+networks:
+  shopping:
