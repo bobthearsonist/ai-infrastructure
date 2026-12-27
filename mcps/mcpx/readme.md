@@ -90,6 +90,7 @@ which its tools fail with `-32602` until mcpx is bounced
 | browser-chrome     | claude-code, claude-desktop, copilot-cli, muse, opencode, goose | playwright-chrome (22 tools) |
 | creative           | all but goose    | photoshop                     |
 | code-quality       | all but copilot-cli | sonarqube                  |
+| test-evidence      | claude-code, claude-desktop, copilot-cli, vscode-copilot, vscode-insiders-copilot | clickstack (13 read tools, not configured) |
 | personal-finance   | claude-code, claude-desktop, copilot-cli, muse, opencode | monarch-money (27 read tools), amazon-orders (11 read tools) |
 | calendar           | claude-code, claude-desktop, copilot-cli, muse, opencode | fantastical                   |
 | paperless-read     | claude-code, claude-desktop, copilot-cli, muse, opencode | paperless (15 read tools) |
