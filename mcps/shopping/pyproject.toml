@@ -1,0 +1,16 @@
+[project]
+name = "shopping-mcp"
+version = "1.0.0"
+description = "Shopping tools from several MCP servers behind one address, limited to a fixed list"
+requires-python = "==3.13.*"
+dependencies = ["fastmcp==4.2.11"]
+
+[dependency-groups]
+dev = ["pytest==9.0.2", "pytest-asyncio==1.3.0"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]

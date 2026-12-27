@@ -1,0 +1,11 @@
+*
+!pyproject.toml
+!uv.lock
+!sources.py
+!server.py
+!healthcheck.py
+!rockauto_fetch.mjs
+!tests/*.py
+!node/package.json
+!node/package-lock.json
+!node/.npmrc
