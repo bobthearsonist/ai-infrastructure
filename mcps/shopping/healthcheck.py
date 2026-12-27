@@ -1,14 +1,15 @@
-"""Fails when the server is down or an enabled source's tools are missing.
+"""Fails when the server is down or a bundled source's tools are missing.
 
 A dead source doesn't fail the server: its tools just disappear from the list. So this makes a
-real tools/list request and names each source that is incomplete.
+real tools/list request and names each source that is incomplete. A remote source that is missing
+is only named: a restart can't bring a shop back, and an outage there must not block a deploy.
 """
 
 import json
 import sys
 import urllib.request
 
-from sources import enabled, exposed
+from sources import SOURCES, enabled, exposed
 
 URL = "http://127.0.0.1:7022/mcp"
 
@@ -32,11 +33,16 @@ def list_tools(url: str = URL, timeout: float = 25) -> set[str]:
         return {tool["name"] for tool in json.load(response)["result"]["tools"]}
 
 
-if __name__ == "__main__":
+def main() -> None:
     try:
         gone = missing(enabled(), list_tools())
     except Exception as error:  # noqa: BLE001 - any failure means unhealthy
         sys.exit(f"tools/list failed: {error}")
-    if gone:
-        sys.exit("; ".join(f"{name} is missing {', '.join(tools)}" for name, tools in gone.items()))
-    print("ok")
+    report = "; ".join(f"{name} is missing {', '.join(tools)}" for name, tools in gone.items())
+    if any(SOURCES[name].script for name in gone):
+        sys.exit(report)
+    print(report or "ok")
+
+
+if __name__ == "__main__":
+    main()
