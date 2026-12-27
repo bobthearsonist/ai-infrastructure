@@ -52,6 +52,7 @@ Use `127.0.0.1`, not `localhost`: on Windows with WSL, `localhost` resolves to `
 | flair                 | flair-read, flair-write | streamable-http (stateless) | `flair-mcp:7018/servers/flair/mcp` (see `mcps/flair-mcp`) |
 | slack                 | slack-agent-comms  | streamable-http (stateless) | `slack-mcp:7019/servers/slack/mcp` (see `mcps/slack-mcp`) |
 | slack-admin           | slack-agent-comms  | streamable-http (stateless) | `slack-mcp:7019/servers/slack-admin/mcp` (same container) |
+| shopping              | shopping           | streamable-http (stateless) | `host.docker.internal:7022/mcp` (not on ai-shared; see `mcps/shopping`) |
 | browser-use           | —                  | (disabled)        | in `_disabledMcpServers`                                      |
 
 `fantastical` and `amazon-orders` are launchd LaunchAgents on the host, **this
@@ -96,9 +97,10 @@ which its tools fail with `-32602` until mcpx is bounced
 | flair-read         | claude-code, claude-desktop, copilot-cli, muse, opencode | flair (16 read tools) |
 | flair-write        | claude-code, claude-desktop, copilot-cli, muse, opencode | flair (4 schedule write tools, verified vent write) |
 | slack-agent-comms  | claude-code, copilot-cli, muse | slack (6 message tools), slack-admin (7 channel and user tools) |
+| shopping           | claude-code, claude-desktop, copilot-cli, muse, opencode | shopping (38 tools, none that pay) |
 
-Note the middle column: `personal-finance`, `calendar`, `paperless-read` and
-the `flair-*` groups are **not** granted to every consumer — the work copilots (`vscode-copilot`,
+Note the middle column: `personal-finance`, `calendar`, `paperless-read`, `shopping`
+and the `flair-*` groups are **not** granted to every consumer — the work copilots (`vscode-copilot`,
 `vscode-insiders-copilot`) and the remaining clients are deliberately excluded
 from personal financial, calendar and document data. `browser-personal` and
 `browser-chrome` act as the signed-in user on every site, so they go to the same
@@ -132,6 +134,11 @@ It withholds `browser_run_code_unsafe` (arbitrary code, which can reach the
 password-manager extension) and `browser_network_request(s)` (full headers and
 bodies, cookies and login posts included); tools added upstream stay hidden
 until they are listed.
+
+`shopping` names each of its 38 tools. The server behind it hides and refuses
+everything else its sources offer, including the tools that complete a checkout or
+approve spending, so mcpx's list is a second layer. A tool has to be added in both
+`mcps/shopping/sources.py` and `app.yaml` before a client sees it.
 
 ## Configuration
 
@@ -209,7 +216,7 @@ mcpx is the front door to finance, Paperless and Home Assistant tools. The main 
 | mcpx API key (`auth.enabled`) | `app.yaml` | Keyless calls to `/mcp`, `/sse` and REST that bypass nginx, e.g. `mcpx:9000` from `ai-shared` | `/ws-ui` reached directly on `mcpx:9000`; mcpx never checks it |
 | Not privileged | `docker-compose.yml` | Container escape after a compromise. `privileged` only served Docker-in-Docker, which no backend uses | |
 
-**Rule: nothing that renders untrusted content joins `ai-shared`.** Any container on `ai-shared` can open `mcpx:9000/ws-ui` directly, bypassing nginx and the key, and take over mcpx and with it every backend credential, including Paperless documents. It can also call `paperless-mcp:7015` directly with no auth. That is why the headless browsers (`mcps/playwright`, `mcps/browser-use` and the containers browser-use starts) stay on their own project networks. The gateways reach them on 127.0.0.1 through `host.docker.internal`. Every container that remains on `ai-shared` is trusted with all of the above.
+**Rule: nothing that renders untrusted content joins `ai-shared`.** Any container on `ai-shared` can open `mcpx:9000/ws-ui` directly, bypassing nginx and the key, and take over mcpx and with it every backend credential, including Paperless documents. It can also call `paperless-mcp:7015` directly with no auth. That is why the headless browsers (`mcps/playwright`, `mcps/browser-use` and the containers browser-use starts), and `mcps/shopping`, which reads text from stores, stay on their own project networks. The gateways reach them on 127.0.0.1 through `host.docker.internal`. Every container that remains on `ai-shared` is trusted with all of the above.
 
 Off `ai-shared` is not the same as isolated. Through `host.docker.internal`, any container, the browsers included, can reach every port published on the host, even ports bound to 127.0.0.1. Only services that check Host and Origin or require a key are safe from them. mcpx on 9000 does. Never publish a forwarder that can reach `ai-shared`. (The unused `lunar-proxy` was removed for this reason: it relays to whatever host the `x-lunar-host` header names.) mcpx also mounts this whole directory read-write, so a compromised mcpx could rewrite `nginx.conf`.
 
