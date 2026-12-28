@@ -120,6 +120,11 @@ Each consumer is selected by the client's `x-lunar-consumer-tag` header; see
 connected through `clients/claude-desktop/mcpx-bridge` (`mcpx-bridge muse`). Its
 list is `copilot-cli`'s plus `slack-agent-comms`.
 
+`area-home` and `area-finance` are profiles for agents that own one area, not for
+clients. The agent's own file opens a second connection through `mcpx-bridge` with
+that tag, so the profile alone decides which MCPs the area has. The table above
+leaves them out: "all consumers" means all clients.
+
 Both services in `personal-finance` carry an **explicit read-only tool
 allowlist**, never `"*"`. For monarch-money that followed a `"*"` once exposing
 all 39 tools including `delete_account`; amazon-orders follows the same
