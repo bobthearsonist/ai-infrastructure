@@ -124,7 +124,7 @@ ln -s ~/Repositories/ai-infrastructure/clients/claude-desktop/mcpx-bridge ~/.loc
 }
 ```
 
-Muse Code uses the same bridge with its own consumer tag, `"args": ["muse"]`, which selects the `muse` consumer in `mcps/mcpx/app.yaml`.
+Muse Code uses the same bridge with its own consumer tag, `"args": ["muse"]`, which selects the `muse` consumer in `mcps/mcpx/app.yaml`. Agents that own one area use it too, with an `area-<name>` tag. Without the link above, a session that runs as such an agent has no gateway tools at all.
 
 The bridge reads `AUTH_KEY` from `mcps/mcpx/secrets/mcpx-auth.env`, writes it to `~/.config/mcpx/mcpx-auth.headers` (mode 0600) and passes that file with `--header-file`. Never pass the key with `--header`: process arguments are readable by every local user through `ps`, and `mcp-remote` does not expand `${VAR}` in `--header` values.
 

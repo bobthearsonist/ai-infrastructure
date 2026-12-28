@@ -108,8 +108,8 @@ without `core`, `browser` or `creative`, and `copilot-cli` and `muse` have neith
 
 `slack-agent-comms` is the channel agents use to message each other and the user.
 It posts as the workspace's bot, so it goes only to the coding-agent consumers
-(`claude-code`, `copilot-cli`, `muse`) and is not in `permissions.default`, which
-would grant it to any unlisted consumer tag.
+(`claude-code`, `copilot-cli`, `muse`) and the area profiles, and is not in
+`permissions.default`, which would grant it to any unlisted consumer tag.
 
 ### Consumers
 
@@ -120,8 +120,9 @@ list is `copilot-cli`'s plus `slack-agent-comms`.
 
 `area-home` and `area-finance` are profiles for agents that own one area, not for
 clients. The agent's own file opens a second connection through `mcpx-bridge` with
-that tag, so the profile alone decides which MCPs the area has. The table above
-leaves them out: "all consumers" means all clients.
+that tag, and its tool list hides the session's usual connection. A tag without a
+profile gets `permissions.default`, so add the profile here before the agent uses it.
+The table above leaves the area profiles out: "all consumers" means all clients.
 
 Both services in `personal-finance` carry an **explicit read-only tool
 allowlist**, never `"*"`. For monarch-money that followed a `"*"` once exposing
