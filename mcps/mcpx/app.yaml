@@ -227,6 +227,31 @@ permissions:
         - code-quality
         - browser-personal
         - browser-chrome
+    # One profile per area agent (home, finance), which connects through
+    # clients/claude-desktop/mcpx-bridge with this tag. The profile says which MCPs
+    # the area has; the agent file names only the connection.
+    area-home:
+      _type: default-block
+      consumerGroupKey: area-home Profile
+      allow:
+        - core
+        - coding
+        - knowledge-notes-personal
+        - browser-personal
+        - browser-chrome
+        - homelab
+        - flair-read
+        - flair-write
+    area-finance:
+      _type: default-block
+      consumerGroupKey: area-finance Profile
+      allow:
+        - core
+        - coding
+        - knowledge-notes-personal
+        - browser-personal
+        - personal-finance
+        - paperless-read
   clientNames: {}
 toolGroups:
   - name: core

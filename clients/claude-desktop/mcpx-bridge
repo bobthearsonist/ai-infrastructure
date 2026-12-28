@@ -1,7 +1,8 @@
 #!/bin/bash
 # stdio bridge from a stdio-only MCP client (Claude Desktop) to the mcpx gateway.
 # Claude Desktop's config only runs local commands; clients that speak HTTP
-# (Claude Code, Copilot CLI, Goose) connect to mcpx directly instead.
+# (Claude Code, Copilot CLI, Goose) connect to mcpx directly instead. Agent files that
+# open their own connection use it too, because they can't hold the key.
 #   usage: mcpx-bridge <consumer-tag>
 #
 # The API key must never reach argv (visible to every process via `ps`), so it is
