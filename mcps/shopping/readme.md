@@ -8,10 +8,11 @@ finishes every purchase.
 | Container | `shopping-mcp` on its own network, published on `127.0.0.1:7022` only |
 | mcpx URL | `http://host.docker.internal:7022/mcp`, streamable HTTP, stateless (server name `shopping`) |
 | Tool group | `shopping` in `mcps/mcpx/app.yaml` |
-| Image | `shopping-mcp:local`, built locally for `arm64` or `amd64` |
+| Image | `shopping-mcp:local`, built locally for `arm64` or `amd64`. Never push it to a public registry: it contains RockAuto's scraper, which has no license |
 
 `server.py` joins the sources with [FastMCP](https://gofastmcp.com) proxies and prefixes each tool
-with its source, such as `shop_search_catalog`. `sources.py` holds the sources and the tool list.
+with its source, such as `shop_search_catalog`. `sources.py` holds the sources and the tool list,
+and `checkout.py` what a checkout may contain.
 No source needs a key or a sign-in, and the container holds no secrets.
 
 It stays off `ai-shared` because it reads untrusted text from stores; see "Security" in
@@ -51,13 +52,25 @@ enough. The server enforces these itself:
 - **Unlisted tools are hidden, and calls to them are refused.** That covers completing a checkout,
   spend requests and permissions, accounts, orders, carts, reviews and price watches, and any tool
   a source adds later. Resources and prompts are hidden too.
-- **Checkouts carry no payment or personal details.** `shop_create_checkout` and
-  `shop_update_checkout` are refused if a payment, name, street, email or phone field is filled in.
+- **A source can't question the user.** A tool result that asks for input is refused, and so are
+  calls that carry answers. Elicitation, sampling and roots requests get no relay, so sources are
+  told the client doesn't support them. Of a source's protocol errors only the text goes on.
+- **A checkout is held to an allowlist.** `shop_create_checkout` and `shop_update_checkout` take
+  items and quantities, discount codes, shipping choices, currency, language, `reviewer: human`,
+  and a country, region, city and short postal code. Each value must have the right form. Any other
+  field with a value is refused; empty ones pass, because Shop asks clients to send them back.
   Creating a checkout charges nothing.
-- **RockAuto tools accept only `https://www.rockauto.com/` URLs.** The scraper fetches any URL it is
-  given, which would reach services on the host.
-- **Gateway request headers are not passed on**, so the API key and user headers never reach a store.
+- **The other `shop_` tools refuse filled personal and payment fields**, by field name.
+- **RockAuto's scraper reaches only `https://www.rockauto.com`.** Its tools refuse other URLs, and
+  `rockauto_fetch.mjs` checks every request and redirect before it is sent, because the scraper
+  also follows links it finds in pages.
+- **Gateway request headers and `_meta` are not passed on**, so the API key, user and client
+  details never reach a store.
 - **Other Host and Origin headers are rejected**, which stops DNS rebinding from a web page.
+
+**Free text can't be fully filtered.** A search query, a question to a shop or an ID can still carry
+anything a client writes into it. The server's instructions tell clients to keep personal details
+out, but nothing enforces it.
 
 ## Run
 
@@ -83,6 +96,9 @@ The health check makes a real `tools/list` request, because a dead source only m
 tools disappear. It fails if a bundled source is missing. A missing remote source is only named: a
 restart can't bring a shop back, and an outage there must not block a deploy.
 
+All sources are asked at once and get 10 seconds to connect and list their tools, so one that hangs
+is left out without holding up the rest. A tool call gets 55 seconds.
+
 ```bash
 docker exec shopping-mcp python /opt/shopping/healthcheck.py
 ```
@@ -96,6 +112,8 @@ fakes that also offer the tools that must stay hidden.
 docker build --target test -t shopping-mcp:test .
 docker run --rm --network none shopping-mcp:test
 ```
+
+When you add a protection, take it out once and check that a test fails.
 
 ## Add a source or a tool
 

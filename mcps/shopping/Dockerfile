@@ -16,8 +16,8 @@ COPY node/package.json node/package-lock.json node/.npmrc ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # RockAuto is an unofficial scraper without a license file, so its source is fetched here and
-# never copied into this public repository.
-# renovate: packageName=https://github.com/BrianLeishman/rockauto-mcp branch=master
+# never copied into this public repository. For the same reason, never push the built image to a
+# public registry.
 ARG ROCKAUTO_MCP_COMMIT=f41c2bf97a527d567beba6545e71ecaf7f935414
 WORKDIR /opt/shopping/rockauto
 RUN git init -q . \
@@ -49,7 +49,7 @@ COPY --from=node-build /opt/shopping/rockauto/package.json ./rockauto/package.js
 COPY --from=node-build /opt/shopping/rockauto/node_modules ./rockauto/node_modules
 COPY --from=node-build /opt/shopping/rockauto/build ./rockauto/build
 COPY --from=python-build /opt/shopping/.venv ./.venv
-COPY sources.py server.py healthcheck.py rockauto_fetch.mjs ./
+COPY sources.py server.py checkout.py healthcheck.py rockauto_fetch.mjs ./
 RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin mcp
 
 ENV PATH=/opt/shopping/.venv/bin:/usr/local/bin:/usr/bin:/bin \
