@@ -53,6 +53,7 @@ mcps/stdio-proxy/docker-compose.override.yml
 !mcps/stdio-proxy/servers.example.json
 mcps/mcpx/mcp.*.json
 !mcps/mcpx/mcp.example.json
+mcps/mcpx/app.*.yaml
 
 # Qdrant MCP configs (machine-specific)
 mcps/qdrant-mcp/servers.json

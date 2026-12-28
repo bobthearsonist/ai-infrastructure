@@ -102,6 +102,7 @@ services:
     volumes:
       - ./:/lunar/packages/mcpx-server/config
       - ${MCP_CONFIG}:/lunar/packages/mcpx-server/config/mcp.json:ro
+      - ${APP_CONFIG:-./app.yaml}:/lunar/packages/mcpx-server/config/app.yaml
       - ${CUSTOM_CA_CERT:-/dev/null}:/usr/local/share/ca-certificates/custom-ca.pem:ro
       - ./env-file-entrypoint.sh:/env-file-entrypoint.sh:ro
       - ./secrets/mcpx-auth.env:/run/secrets/mcpx-auth.env:ro
