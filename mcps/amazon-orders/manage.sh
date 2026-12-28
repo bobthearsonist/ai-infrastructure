@@ -13,8 +13,11 @@ PORT=7014
 ERR_LOG="$HOME/Library/Logs/amazon-orders-mcp.err.log"
 JAR="$HOME/.config/amazonorders/cookies.json"
 PROBE="$HERE/bin/probe-session.py"
+NEKO_CONTAINER="mcp_playwright_personal"
+TIMER_LABEL="com.bobthearsonist.amazon-orders-neko-sync"
+TIMER_DST="$HOME/Library/LaunchAgents/${TIMER_LABEL}.plist"
 
-usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|test|login|jar|probe|bounce-gateway|reauth}"; exit 1; }
+usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|test|login|jar|probe|neko-sync [--if-needed]|timer-install|timer-uninstall|bounce-gateway|reauth}"; exit 1; }
 
 # launchd expands no variables, so the installed plist is rendered from the
 # template with this user's home. The destination is removed first: older
@@ -124,6 +127,36 @@ case "$cmd" in
     # tools at all. See bin/probe-session.py for what a pass does and does not
     # prove about the pooled child.
     python3 -I "$PROBE"
+    ;;
+  neko-sync)         # copy Neko's Amazon sign-in into the session jar
+    # The server reloads a changed jar by itself, so no bridge restart or
+    # gateway bounce follows. --if-needed does nothing while the saved session
+    # still works.
+    # Prefer the cached library, so a repair does not depend on PyPI answering.
+    UV_FLAGS=(--offline)
+    uv run -q --offline --no-project --with amazon-orders python -c '' 2>/dev/null || UV_FLAGS=(--refresh)
+    session() { uv run -q "${UV_FLAGS[@]}" --no-project --with amazon-orders python "$HERE/bin/import-session.py" "$1"; }
+    if [ "${2:-}" = "--if-needed" ] && session check; then
+      exit 0
+    fi
+    if ! docker exec -i -w /app "$NEKO_CONTAINER" node - <"$HERE/bin/export-neko-cookies.js" | session import; then
+      echo "neko-sync: FAILED. If Neko is signed out of amazon.com, sign in there and run this again."
+      exit 1
+    fi
+    ;;
+  timer-install)     # run `neko-sync --if-needed` every few hours
+    # Install from the main checkout: the timer runs the script at this path.
+    mkdir -p "$HOME/Library/LaunchAgents"
+    launchctl bootout "$DOMAIN/$TIMER_LABEL" 2>/dev/null || true
+    sed -e "s|__HOME__|$HOME|g" -e "s|__HERE__|$HERE|g" "$HERE/${TIMER_LABEL}.plist.template" > "$TIMER_DST"
+    plutil -lint -s "$TIMER_DST"
+    launchctl bootstrap "$DOMAIN" "$TIMER_DST"
+    echo "installed $TIMER_LABEL (log: ~/Library/Logs/amazon-orders-neko-sync.log)"
+    ;;
+  timer-uninstall)
+    launchctl bootout "$DOMAIN/$TIMER_LABEL" 2>/dev/null || true
+    rm -f "$TIMER_DST"
+    echo "removed $TIMER_LABEL"
     ;;
   bounce-gateway)    # make mcpx re-dial this bridge
     # Restarting the bridge orphans mcpx's long-lived upstream SSE session; it

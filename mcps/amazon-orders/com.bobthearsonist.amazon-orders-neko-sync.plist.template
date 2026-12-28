@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Every 4 hours, restore a signed-out Amazon session from the Neko browser.
+     Install with ./manage.sh timer-install. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.bobthearsonist.amazon-orders-neko-sync</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__HERE__/manage.sh</string>
+        <string>neko-sync</string>
+        <string>--if-needed</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+        <key>HOME</key>
+        <string>__HOME__</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartInterval</key>
+    <integer>14400</integer>
+    <key>StandardOutPath</key>
+    <string>__HOME__/Library/Logs/amazon-orders-neko-sync.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/Library/Logs/amazon-orders-neko-sync.log</string>
+</dict>
+</plist>
