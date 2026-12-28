@@ -242,7 +242,10 @@ permissions:
         - core
         - coding
         - knowledge-notes-personal
+        - knowledge-code-public
+        - browser
         - browser-personal
+        - slack-agent-comms
         - browser-chrome
         - homelab
         - flair-read
@@ -254,7 +257,10 @@ permissions:
         - core
         - coding
         - knowledge-notes-personal
+        - knowledge-code-public
+        - browser
         - browser-personal
+        - slack-agent-comms
         - personal-finance
         - paperless-read
   clientNames: {}
@@ -300,8 +306,7 @@ toolGroups:
     services:
       playwright: "*"
   # Logged-in personal Chromium (mcps/neko). Acts as the signed-in user on every
-  # site, so it is granted only to claude-code, claude-desktop, goose, copilot-cli
-  # (CLI and Copilot app) and opencode.
+  # site, so grant it on purpose, never through permissions.default.
   - name: browser-personal
     services:
       # Explicit list. Withheld: browser_run_code_unsafe (arbitrary code, can
@@ -337,7 +342,7 @@ toolGroups:
         - downloads_read
         - downloads_delete
   # Real Chrome (mcps/playwright-chrome, host bridge on :7017). Drives the
-  # user's own signed-in Chrome; granted to the same consumers as browser-personal.
+  # user's own signed-in Chrome, so grant it as carefully as browser-personal.
   - name: browser-chrome
     services:
       # Same explicit list as browser-personal: withholds browser_run_code_unsafe
