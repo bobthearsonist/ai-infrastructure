@@ -3,6 +3,7 @@
 !uv.lock
 !sources.py
 !server.py
+!checkout.py
 !healthcheck.py
 !rockauto_fetch.mjs
 !tests/*.py
