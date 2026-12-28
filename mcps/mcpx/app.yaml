@@ -232,7 +232,7 @@ permissions:
         - code-quality
         - browser-personal
         - browser-chrome
-    # One profile per area agent (home, finance), which connects through
+    # One profile per area agent (home, finance, kudzu, code), which connects through
     # clients/claude-desktop/mcpx-bridge with this tag. The profile says which MCPs
     # the area has; the agent file names only the connection.
     area-home:
@@ -263,6 +263,28 @@ permissions:
         - slack-agent-comms
         - personal-finance
         - paperless-read
+    area-kudzu:
+      _type: default-block
+      consumerGroupKey: area-kudzu Profile
+      allow:
+        - core
+        - coding
+        - knowledge-notes-personal
+        - knowledge-code-public
+        - browser
+        - browser-personal
+        - slack-agent-comms
+    area-code:
+      _type: default-block
+      consumerGroupKey: area-code Profile
+      allow:
+        - core
+        - coding
+        - knowledge-notes-personal
+        - knowledge-code-public
+        - browser
+        - browser-personal
+        - slack-agent-comms
   clientNames: {}
 toolGroups:
   - name: core
