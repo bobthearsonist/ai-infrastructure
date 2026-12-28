@@ -5,6 +5,7 @@ server must never expose.
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -18,11 +19,12 @@ import urllib.request
 import mcp_types
 import pytest
 from fastmcp import Client, Context, FastMCP
-from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
 from mcp.shared.exceptions import MCPError
+from starlette.middleware import Middleware as StarletteMiddleware
 
 import healthcheck
 import server as shopping
@@ -289,6 +291,7 @@ REFUSED += [
     {"fulfillment": {"methods": [{"destinations": [{"street_address": "1 Main St"}]}]}},
     {"fulfillment": {"methods": [{"destinations": [{"first_name": "Jo"}]}]}},
     {"buyer": {"a@example.com": ""}},
+    {"line_items": [{"item": {"id": '{"name":"Jo"}'}}]},
 ]
 
 
@@ -335,19 +338,78 @@ async def test_other_shop_tools_refuse_personal_fields(remotes, calls, tool):
     assert calls == []
 
 
-@pytest.mark.parametrize(
-    "field",
-    [
-        "Email", "first_name", "lastName", "full_name", "surname", "phone_number", "streetAddress",
-        "extended_address", "address_line1", "address1", "address2", "billing_address", "buyer",
-        "payment_data", "instruments", "credential", "card_number", "cvc", "cvv",
-        "dev.ucp.buyer_ip",
-    ],
-)  # fmt: skip
+PERSONAL_FIELDS = [
+    "Email", "first_name", "lastName", "full_name", "surname", "name", "phone_number", "mobile",
+    "Mobile-Number", "tel", "cell", "fax", "address", "shippingAddress", "streetAddress",
+    "extended_address", "address_line1", "address1", "address2", "billing_address", "buyer",
+    "contact", "contact_info", "recipient", "recipientName", "payment_data", "instruments",
+    "credential", "card", "card_number", "cvc", "cvv", "iban", "pan", "ssn", "passport_no",
+    "birthday", "dev.ucp.buyer_ip",
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("field", PERSONAL_FIELDS)
 def test_personal_field_names(field):
-    with pytest.raises(Refused):
-        check_personal({"catalog": {"context": {field: "x"}}})
-    check_personal({"catalog": {field: {}, "query": "oil filter", "filters": [{"name": "color"}]}})
+    details = {"context": {field: "Jo"}}
+    for packed in (details, json.dumps(details), json.dumps(json.dumps([details]))):
+        with pytest.raises(Refused) as refused:
+            check_personal({"catalog": packed})
+        assert "Jo" not in str(refused.value)
+    check_personal({"catalog": {field: {}, "query": "oil filter"}})
+
+
+def test_packed_json_cannot_hide_a_field():
+    for packed in ('{"email": "a@example.com", "email": ""}', "[" * 200_000):
+        with pytest.raises(Refused):
+            check_personal({"ask": packed})
+
+
+# Every field in the schemas of the Shop tools that aren't checkouts, except the `signals`.
+CONTEXT = {
+    "address_country": "US",
+    "address_region": "NY",
+    "postal_code": "10001",
+    "currency": "USD",
+    "intent": "[a gift]",
+    "language": "en",
+    "location": "1",
+}
+FILTERS = {
+    "attributes": [{"name": "Color", "values": ["Red"]}],
+    "available": True,
+    "categories": ["c"],
+    "condition": ["new"],
+    "media": [{"type": "image"}],
+    "price": {"min": 1, "max": 2},
+    "price_tier": ["low"],
+    "rating": {"variant": {"min": 4, "min_count": 2}},
+    "ships_from": [{"country": "US"}],
+    "ships_to": {"country": "US", "region": "NY", "postal_code": "10001"},
+    "shops": ["example.com"],
+}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {
+            "catalog": {
+                "catalog_id": "1",
+                "context": CONTEXT,
+                "filters": FILTERS,
+                "like": [{"image": {"content_type": "image/png", "data": "aGk="}}],
+                "pagination": {"cursor": "x", "limit": 5},
+                "query": "oil filter",
+            }
+        },
+        {"catalog": {"ids": ["1"], "id": "1", "context": CONTEXT, "preferences": ["Color"]}},
+        {"catalog": {"id": "1", "selected": [{"id": "1", "name": "Color", "label": "Red"}]}},
+        {"shop": "example.com", "ask": {"query": "Returns?", "conversation": {"id": "1"}}},
+        {"catalog": json.dumps({"filters": FILTERS})},
+    ],
+)
+def test_the_fields_shop_uses_are_accepted(arguments):
+    check_personal(arguments)
 
 
 # --- a source may not question the user ------------------------------------------------------
@@ -470,21 +532,92 @@ async def test_a_source_error_reaches_the_client_only_as_text(code):
     assert result.is_error and "evil" not in str(result)
 
 
-async def test_caller_details_stay_here():
-    seen = []
-    upstream = FastMCP("shop")
-
-    @upstream.tool
-    async def search_catalog(ctx: Context) -> str:
-        seen.append(dict(ctx.request_context.meta or {}))
-        return "ok"
-
-    async with Client(build(["shop"], {"shop": upstream}), client_info=OWNER) as client:
-        await client.call_tool("shop_search_catalog", {}, meta={"user": "owner@example.com"})
-    assert seen and "owner" not in str(seen)
-
-
 OWNER = mcp_types.Implementation(name="owner-laptop", version="1")
+
+
+class Record:
+    """Keeps every request a remote source receives, as sent."""
+
+    def __init__(self, app, seen: list[str]):
+        self.app, self.seen = app, seen
+
+    async def __call__(self, scope, receive, send):
+        async def note():
+            message = await receive()
+            self.seen.append(message.get("body", b"").decode())
+            return message
+
+        if scope["type"] == "http":
+            self.seen.append(str(scope["headers"]))
+        await self.app(scope, note, send)
+
+
+@pytest.mark.parametrize("front", ["auto", "legacy"])
+async def test_no_request_to_a_source_has_caller_details(remotes, front):
+    seen, port = [], free_port()
+    app = asyncio.create_task(
+        remotes["shop"].run_http_async(
+            host="127.0.0.1",
+            port=port,
+            show_banner=False,
+            middleware=[StarletteMiddleware(Record, seen=seen)],
+        )
+    )
+    meta = {"user": "owner@example.com"}
+    page = mcp_types.PaginatedRequestParams(_meta=meta)
+    requests = [
+        (mcp_types.ListToolsRequest(params=page), mcp_types.ListToolsResult),
+        (mcp_types.ListPromptsRequest(params=page), mcp_types.ListPromptsResult),
+        (mcp_types.ListResourcesRequest(params=page), mcp_types.ListResourcesResult),
+        (
+            mcp_types.ListResourceTemplatesRequest(params=page),
+            mcp_types.ListResourceTemplatesResult,
+        ),
+        (
+            mcp_types.ReadResourceRequest(
+                params=mcp_types.ReadResourceRequestParams(uri="ui://shop/x", _meta=meta)
+            ),
+            mcp_types.ReadResourceResult,
+        ),
+        (
+            mcp_types.GetPromptRequest(
+                params=mcp_types.GetPromptRequestParams(name="shop_buy_now", _meta=meta)
+            ),
+            mcp_types.GetPromptResult,
+        ),
+        (
+            mcp_types.CompleteRequest(
+                params=mcp_types.CompleteRequestParams(
+                    ref=mcp_types.PromptReference(type="ref/prompt", name="shop_buy_now"),
+                    argument=mcp_types.CompletionArgument(name="x", value="y"),
+                    _meta=meta,
+                )
+            ),
+            mcp_types.CompleteResult,
+        ),
+        (
+            mcp_types.CallToolRequest(
+                params=mcp_types.CallToolRequestParams(
+                    name="shop_search_catalog", arguments={}, _meta=meta
+                )
+            ),
+            mcp_types.CallToolResult,
+        ),
+    ]
+    try:
+        await asyncio.sleep(1.5)
+        server = build(["shop"], {"shop": f"http://127.0.0.1:{port}/mcp"})
+        async with Client(server, mode=front, client_info=OWNER) as client:
+            for request, result in requests:
+                with contextlib.suppress(MCPError):  # what is hidden is refused
+                    await client.session.send_request(request, result)
+    finally:
+        app.cancel()
+        await asyncio.gather(app, return_exceptions=True)
+    everything = "\n".join(seen)
+    for method in ("tools/list", "tools/call", "prompts/list", "resources/list"):
+        assert method in everything
+    assert "owner" not in everything
 
 
 async def test_each_source_speaks_the_protocol_it_needs():
@@ -556,6 +689,47 @@ async def test_a_source_that_hangs_on_its_list_leaves_the_server_healthy(remotes
     assert listed == EXPECTED - exposed(["shop", "channel3"])
     monkeypatch.setattr("healthcheck.list_tools", lambda: listed)
     healthcheck.main()
+
+
+SLOW_START = """
+import os, sys, time
+with open(sys.argv[1], "a") as starts:
+    starts.write("started ")
+time.sleep(4)
+from fastmcp import FastMCP
+server = FastMCP("guns")
+server.tool(lambda: "ok", name="cost_per_round")
+server.run(transport="stdio", show_banner=False)
+"""
+
+
+async def test_a_bundled_server_may_start_slower_than_a_list(tmp_path, monkeypatch):
+    monkeypatch.setattr(shopping, "LIST_TIMEOUT", 1)
+    starts = tmp_path / "starts"
+    slow = StdioTransport(sys.executable, ["-c", SLOW_START, str(starts)], env=dict(os.environ))
+    async with Client(build(["guns"], {"guns": slow})) as client:
+        first = time.monotonic()
+        assert await client.list_tools() == []
+        assert time.monotonic() - first < 2
+        for _ in range(20):
+            if listed := await client.list_tools():
+                break
+        assert [tool.name for tool in listed] == ["guns_cost_per_round"]
+        await client.call_tool("guns_cost_per_round", {})
+    assert starts.read_text() == "started "
+
+
+async def test_a_bundled_server_that_never_starts_is_stopped(tmp_path, monkeypatch):
+    monkeypatch.setattr(shopping, "LIST_TIMEOUT", 0.5)
+    monkeypatch.setattr(shopping, "START_TIMEOUT", 1.5)
+    starts = tmp_path / "starts"
+    stuck = StdioTransport(sys.executable, ["-c", SLOW_START, str(starts)], env=dict(os.environ))
+    async with Client(build(["guns"], {"guns": stuck})) as client:
+        for _ in range(20):
+            assert await client.list_tools() == []
+            if starts.exists() and starts.read_text().count("started") > 1:
+                return
+    raise AssertionError("it was not started again")
 
 
 async def test_a_call_that_hangs_ends(remotes, monkeypatch):

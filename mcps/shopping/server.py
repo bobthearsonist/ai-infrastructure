@@ -3,6 +3,7 @@
 sources.py holds the sources and the tool list; readme.md explains the choices.
 """
 
+import asyncio
 import os
 from contextlib import contextmanager
 from dataclasses import replace
@@ -26,6 +27,7 @@ ALLOWED_HOSTS = ["shopping-mcp", "host.docker.internal"]  # plus loopback, alway
 # Seconds. A source that is slower than this to connect and list is left out of the tool list;
 # the health check allows 25 for the whole list.
 LIST_TIMEOUT = 10
+START_TIMEOUT = 60  # seconds a bundled server may take to start; as long as the health check waits
 CALL_TIMEOUT = 55  # seconds; under the 60 s most clients and the edge route allow
 
 # What a bundled server may see of this process's environment. The proxy settings matter on
@@ -55,17 +57,19 @@ class Guard(Middleware):
         name, arguments = context.message.name, context.message.arguments or {}
         if context.message.input_responses is not None or context.message.request_state is not None:
             raise ToolError("Answers to a source's questions are refused here.")
+        accepted = "Payment and personal details are not accepted here."
         try:
             if name in ("shop_create_checkout", "shop_update_checkout"):
+                accepted = (
+                    "A checkout takes only items, quantities, discount codes, shipping choices, "
+                    "and a country, region, city and short postal code; no payment or personal "
+                    "details."
+                )
                 check_checkout(arguments)
             elif name.startswith("shop_"):
                 check_personal(arguments)
         except Refused as refused:
-            raise ToolError(
-                f"Refused: {refused}. A checkout takes only items, quantities, discount codes, "
-                "shipping choices, and a country, region, city and short postal code; no payment "
-                "or personal details."
-            ) from None
+            raise ToolError(f"Refused: {refused}. {accepted}") from None
         # Upstream fetches any URL it is given, which would let web text steer it at services on
         # the host or the home network.
         if name.startswith("rockauto_") and not is_rockauto(arguments.get("url", ROCKAUTO)):
@@ -115,9 +119,21 @@ class SourceProvider(ProxyProvider):
     def __init__(self, source: str, client_factory):
         super().__init__(client_factory)
         self.source = source
+        self.listing: asyncio.Task | None = None
 
     async def _list_tools(self):
         with anyio.fail_after(LIST_TIMEOUT):
+            if SOURCES[self.source].url:
+                return await super()._list_tools()
+            # Listing starts a bundled server, and giving up on that stops it again. So a slow
+            # start goes on without this request, and the next one joins it.
+            if self.listing is None or self.listing.done():
+                self.listing = asyncio.create_task(self._start())
+                self.listing.add_done_callback(lambda task: task.cancelled() or task.exception())
+            return await asyncio.shield(self.listing)
+
+    async def _start(self):
+        with anyio.fail_after(START_TIMEOUT):
             return await super()._list_tools()
 
     def __repr__(self) -> str:  # what the log calls a source that failed
