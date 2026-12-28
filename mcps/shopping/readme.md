@@ -99,6 +99,12 @@ Allow about 470 MiB with every source after real use, or 390 MiB without RockAut
 `NODE_USE_ENV_PROXY=1`; Node ignores proxy settings without the last one. Every source then goes
 through the proxy, and the hosts above are the allowlist it needs.
 
+`SKILLS_DIR` names a directory of [skills](https://agentskills.io/specification) to serve beside
+the tools, one folder each, through the MCP Skills extension. Mount it read-only. Unset, which is
+the default, serves none. Skills are read at start, and an invalid one stops the server, as does any
+dotfile or symlink, because every file in a skill folder is served. A gateway
+must pass the extension: agentgateway does from 1.8, and mcpx doesn't.
+
 ## Check it
 
 The health check makes a real `tools/list` request, because a dead source only makes its own

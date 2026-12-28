@@ -7,6 +7,7 @@ import asyncio
 import os
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import anyio
@@ -16,6 +17,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import fastmcp_request_ctx
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
+from fastmcp.skills.provider import SkillsDirectoryProvider
 from fastmcp.tools.base import InputRequiredToolResult
 from mcp.shared.exceptions import MCPError
 
@@ -185,8 +187,29 @@ def build(names: list[str], targets: dict | None = None) -> FastMCP:
     return server
 
 
+def with_skills(server: FastMCP, directory: str | None) -> FastMCP:
+    """Also serve the skill folders in this directory, over the MCP Skills extension.
+
+    The server is mounted rather than extended, so its rule still hides every resource of the
+    sources and only the skill files are readable.
+    """
+    if not directory:
+        return server
+    if not Path(directory).is_dir():
+        raise SystemExit(f"SKILLS_DIR {directory} is not a directory")
+    # Every file in a skill folder is served, so one that got there by accident would be too: an
+    # .env or .git, or a link to somewhere else.
+    for path in sorted(Path(directory).rglob("*")):
+        if path.name.startswith(".") or path.is_symlink():
+            raise SystemExit(f"SKILLS_DIR has a dotfile or symlink, remove it: {path}")
+    outer = FastMCP(server.name, instructions=INSTRUCTIONS)
+    outer.mount(server)
+    outer.add_provider(SkillsDirectoryProvider(Path(directory)))
+    return outer
+
+
 if __name__ == "__main__":
-    build(enabled()).run(
+    with_skills(build(enabled()), os.environ.get("SKILLS_DIR")).run(
         transport="http",
         host="0.0.0.0",
         port=PORT,

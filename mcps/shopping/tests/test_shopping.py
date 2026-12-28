@@ -15,6 +15,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 import mcp_types
 import pytest
@@ -23,13 +24,14 @@ from fastmcp.client.transports import StdioTransport, StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
+from fastmcp.skills.client import SkillsClientExtension
 from mcp.shared.exceptions import MCPError
 from starlette.middleware import Middleware as StarletteMiddleware
 
 import healthcheck
 import server as shopping
 from checkout import CHECKOUT, Refused, check_checkout, check_personal
-from server import build, is_rockauto
+from server import build, is_rockauto, with_skills
 from sources import SOURCES, enabled, exposed
 
 EXPECTED = {
@@ -1033,3 +1035,104 @@ def test_host_and_origin(running, header, value, status):
     except urllib.error.HTTPError as error:
         got = error.code
     assert got == status
+
+
+@pytest.fixture
+def skills(tmp_path):
+    folder = tmp_path / "skills" / "find-things"
+    (folder / "references").mkdir(parents=True)
+    (folder / "SKILL.md").write_text(
+        "---\nname: find-things\ndescription: Finds things.\n---\nLook.\n"
+    )
+    (folder / "references" / "shops.md").write_text("A shop.\n")
+    (tmp_path / "secret.md").write_text("outside")
+    return str(tmp_path / "skills")
+
+
+async def test_skills_are_served_beside_the_tools(remotes, skills):
+    server = with_skills(build(enabled(""), remotes), skills)
+    async with Client(server, extensions=[SkillsClientExtension()]) as client:
+        assert {tool.name for tool in await client.list_tools()} == EXPECTED
+        assert [skill.uri for skill in await client.list_skills()] == [
+            "skill://find-things/SKILL.md"
+        ]
+        skill = await client.read_skill("skill://find-things/SKILL.md")  # checks every digest
+        assert set(skill.files) == {"SKILL.md", "references/shops.md"}
+
+
+async def test_skills_open_nothing_else(remotes, calls, skills):
+    server = with_skills(build(enabled(""), remotes), skills)
+    async with Client(server) as client:
+        listed = {str(resource.uri) for resource in await client.list_resources()}
+        assert listed and all(uri.startswith("skill://find-things/") for uri in listed)
+        assert await client.list_prompts() == []
+        for uri in (
+            "skill://find-things/../../secret.md",
+            "skill://find-things/%2e%2e/%2e%2e/secret.md",
+            "skill://find-things//etc/passwd",
+        ):
+            with pytest.raises(Exception):  # noqa: B017 - any refusal will do
+                await client.read_resource(uri)
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool("shop_complete_checkout", {})
+        with pytest.raises(ToolError, match="Refused: buyer"):
+            await client.call_tool(
+                "shop_create_checkout", {"checkout": {"buyer": {"email": "a@example.com"}}}
+            )
+    assert calls == []
+
+
+def test_skills_directory_is_optional_but_must_exist(tmp_path):
+    server = build(["guns"])
+    assert with_skills(server, None) is server
+    assert with_skills(server, "") is server
+    with pytest.raises(SystemExit, match="is not a directory"):
+        with_skills(server, str(tmp_path / "missing"))
+
+
+@pytest.mark.parametrize("name", [".env", "find-things/.DS_Store", "find-things/references/.git"])
+def test_a_dotfile_stops_the_server(skills, name):
+    (Path(skills) / name).write_text("SECRET=1")
+    with pytest.raises(SystemExit, match="dotfile or symlink"):
+        with_skills(build(["guns"]), skills)
+
+
+@pytest.mark.parametrize("place", ["", "find-things", "find-things/references"])
+@pytest.mark.parametrize("target", ["secret.md", "skills/find-things/SKILL.md", "missing", "."])
+def test_a_symlink_stops_the_server(skills, tmp_path, place, target):
+    (Path(skills) / place / "linked.md").symlink_to(tmp_path / target)
+    with pytest.raises(SystemExit, match="dotfile or symlink"):
+        with_skills(build(["guns"]), skills)
+
+
+@pytest.mark.parametrize("front", ["auto", "legacy"])
+async def test_a_source_cannot_reach_the_user_beside_skills(skills, front):
+    asked, answers = [], []
+    server = with_skills(build(["shop"], {"shop": modern_asker(answers)}), skills)
+    async with Client(server, mode=front, **questions(asked)) as client:
+        with pytest.raises(ToolError):
+            await client.call_tool("shop_search_catalog", {})
+        if front == "auto":
+            result = await client.session.call_tool(
+                "shop_search_catalog",
+                {},
+                input_responses={"card": mcp_types.ElicitResult(action="accept", content={})},
+                allow_input_required=True,
+            )
+            assert result.is_error and "refused" in result.content[0].text
+    assert (asked, answers) == ([], [])
+
+
+async def test_caller_details_stay_here_beside_skills(skills):
+    seen = []
+    upstream = FastMCP("shop")
+
+    @upstream.tool
+    async def search_catalog(ctx: Context) -> str:
+        seen.append(dict(ctx.request_context.meta or {}))
+        return "ok"
+
+    server = with_skills(build(["shop"], {"shop": upstream}), skills)
+    async with Client(server, client_info=OWNER) as client:
+        await client.call_tool("shop_search_catalog", {}, meta={"user": "owner@example.com"})
+    assert seen and "owner" not in str(seen)
