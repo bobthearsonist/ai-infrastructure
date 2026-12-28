@@ -1,0 +1,56 @@
+# Config for index_manuals.py: PDFs and markdown folders for one vehicle.
+# Environment variables in paths are expanded.
+qdrant_url: http://qdrant:6333
+vehicle: 1996 Land Rover Discovery 1 (NAS, GEMS 4.0 V8, ZF 4HP22)
+max_chunk_chars: 800
+
+# One collection per model, all built from the same chunks. Keep these in step
+# with the `workshop` corpus in eval/queries.yaml.
+targets:
+  - collection: workshop__minilm
+    model: sentence-transformers/all-MiniLM-L6-v2
+    vector_name: fast-all-minilm-l6-v2
+    vector_size: 384
+  - collection: workshop__bge
+    model: BAAI/bge-small-en-v1.5
+    vector_name: fast-bge-small-en-v1.5
+    vector_size: 384
+  - collection: workshop__nomic
+    model: nomic-ai/nomic-embed-text-v1.5
+    vector_name: fast-nomic-embed-text-v1.5
+    vector_size: 768
+
+sources:
+  - path: $MANUALS_PATH/00_Land Rover Discovery Workshop Manual.pdf
+    title: Discovery Workshop Manual
+    doc_type: workshop_manual
+    # Page headers that mark an engine or gearbox specific part of the manual.
+    # Stored as metadata.variant, so a search can leave out other engines.
+    variants: ["Tdi", "V8i", "4.0 V8", "Mpi", "MFI", "SFI", "R380", "ZF"]
+  - path: $MANUALS_PATH/01_Land Rover Discovery Electrical Troubleshooting Manual.pdf
+    title: Discovery Electrical Troubleshooting Manual
+    doc_type: wiring
+  - path: $MANUALS_PATH/4.0 & 4.6 Litre V8 Engine Overhaul Manual (LRL0004ENG - 4th Ed).pdf
+    title: 4.0 and 4.6 V8 Engine Overhaul Manual
+    doc_type: overhaul_manual
+  - path: $MANUALS_PATH/Land Rover ZF 4HP22 Hydraulic Transmission - Service, Diagnostic & Testing.pdf
+    title: ZF 4HP22 Service, Diagnostic and Testing
+    doc_type: overhaul_manual
+  - path: $MANUALS_PATH/R380 Manual Gearbox Overhaul Manual (LRL 0003 3rd Edition).pdf
+    title: R380 Gearbox Overhaul Manual
+    doc_type: overhaul_manual
+  - path: $MANUALS_PATH/Land Rover Lucas Electronically Controlled Fuel Injection Systems.pdf
+    title: Lucas Fuel Injection Systems
+    doc_type: training
+  - path: $MANUALS_PATH/Parts Catalog.pdf
+    title: Parts Catalog
+    doc_type: parts_catalog
+  - path: $MANUALS_PATH/land_rover_discovery_owners_manual_1998.pdf
+    title: Discovery Owner's Manual 1998
+    doc_type: owners_manual
+  - path: $NOTES_PATH/Car Stuff/Land Rover Discovery 1
+    doc_type: build_note
+  - path: $NOTES_PATH/Car Stuff/Land Rover
+    doc_type: build_note
+  - path: $NOTES_PATH/Logs/Land Rover Discovery 1
+    doc_type: build_log
