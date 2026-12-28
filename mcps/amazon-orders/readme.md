@@ -54,6 +54,21 @@ complaining about a missing extra rather than opening anything.
 Restart the bridge after a first sign-in (`./manage.sh restart`) — `--minConcurrency 1` pre-warms a
 child at boot, and that child started before the jar existed.
 
+## Repairing from the Neko browser
+
+If the [Neko browser](../neko/README.md) is signed in to amazon.com, the session can be restored
+without signing in again:
+
+```bash
+./manage.sh neko-sync           # copy Neko's Amazon session into the jar
+./manage.sh timer-install       # do that automatically whenever the session drops
+```
+
+Only amazon.com cookies are copied, and they are saved only after Amazon accepts them. The server
+reloads a changed jar itself, so nothing needs restarting. Neko and this server then share one
+Amazon session: if Amazon revokes it, both are signed out. Sign in again in the Neko viewer, which
+works from any device on the tailnet.
+
 ## Verifying
 
 ```bash
