@@ -154,7 +154,8 @@ approve spending, so mcpx's list is a second layer. A tool has to be added in bo
 | `app.yaml`           | Tool groups + per-consumer `allow` lists. Bind-mounted; restart mcpx.         |
 | `docker-compose.yml` | Orchestration. `include:`s `mcps/stdio-proxy/docker-compose.yml`.             |
 | `nginx.conf`         | HTTPS termination via sidecar (only if you actually serve TLS).               |
-| `.env`               | Optional `MCP_CONFIG`, `CUSTOM_CA_CERT` overrides.                            |
+| `app.<machine>.yaml` | This machine's own copy of `app.yaml`, gitignored and selected with `APP_CONFIG`. |
+| `.env`               | Optional `MCP_CONFIG`, `APP_CONFIG`, `CUSTOM_CA_CERT` overrides.              |
 
 ## Operational notes
 
@@ -168,6 +169,11 @@ approve spending, so mcpx's list is a second layer. A tool has to be added in bo
 - **`NODE_OPTIONS` stops host-routed upstreams dropping together.** `host.docker.internal` resolves to an IPv4 and an unroutable IPv6 address. Node's happy-eyeballs gives the IPv4 attempt 250 ms, so a busy event loop or a Docker VM stall abandons a working connect, falls over to IPv6 (`ENETUNREACH`) and every upstream behind `host.docker.internal` reconnects at once. `--no-network-family-autoselection --dns-result-order=ipv4first` in `docker-compose.yml` turn that off and prefer IPv4. Upstreams on the Docker networks resolve to one address and are unaffected.
 
 ## Adding a backend
+
+A backend that only one machine has, such as a work service, goes into that machine's `mcp.<machine>.json` and
+`app.<machine>.yaml` and never into the tracked files. Set `MCP_CONFIG=./mcp.<machine>.json` and
+`APP_CONFIG=./app.<machine>.yaml` in `.env`, then run `docker compose up -d`. The machine's `app` file replaces the
+shared one completely, so carry over changes to `app.yaml` after a pull.
 
 1. Add entry to `mcp.json` → `mcpServers`.
 2. Add it to a `toolGroups` entry in `app.yaml`. If new group, add the group name to each consumer's `allow` that needs it, and to `permissions.default.allow` only if every consumer, including unlisted tags, should get it.
@@ -251,7 +257,6 @@ openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
 
 ## TODO
 
-- [ ] Make `app.yaml` per-machine-overridable like `mcp.json` already is (env-var-selected mount). Tracked in root [TODO.md](../../TODO.md) under "Conventions" alongside the agentgateway equivalent.
 - [ ] Test disconnection-safe caching with OpenCode
 - [ ] Set up consumer tags for per-client metrics
 - [ ] Compare to Atrax and MetaMCP as alternatives
