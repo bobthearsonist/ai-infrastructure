@@ -60,7 +60,9 @@ enough. The server enforces these itself:
   and a country, region, city and short postal code. Each value must have the right form. Any other
   field with a value is refused; empty ones pass, because Shop asks clients to send them back.
   Creating a checkout charges nothing.
-- **The other `shop_` tools refuse filled personal and payment fields**, by field name.
+- **The other `shop_` tools refuse fields named for personal or payment details**, at any depth and
+  inside values packed as JSON: names, addresses, email, phone, contacts, recipients, cards and the
+  like. A country, region and city pass, and so does `name` in product attributes and options.
 - **RockAuto's scraper reaches only `https://www.rockauto.com`.** Its tools refuse other URLs, and
   `rockauto_fetch.mjs` checks every request and redirect before it is sent, because the scraper
   also follows links it finds in pages.
@@ -68,9 +70,16 @@ enough. The server enforces these itself:
   details never reach a store.
 - **Other Host and Origin headers are rejected**, which stops DNS rebinding from a web page.
 
-**Free text can't be fully filtered.** A search query, a question to a shop or an ID can still carry
-anything a client writes into it. The server's instructions tell clients to keep personal details
-out, but nothing enforces it.
+**What can still get through.** The checks look at field names and the form of a value, not its
+meaning, so personal details written into these reach the shop:
+
+- search queries, questions to a shop, `context.intent` outside checkouts, and what any tool of
+  another source takes
+- a region or city, which in a checkout can be any words without digits, and elsewhere any text
+- IDs, discount codes and idempotency keys, which can be any text without spaces
+- outside checkouts, a field whose name gives nothing away, such as `note`
+
+The server's instructions tell clients to keep personal details out, but nothing enforces it there.
 
 ## Run
 
@@ -97,7 +106,8 @@ tools disappear. It fails if a bundled source is missing. A missing remote sourc
 restart can't bring a shop back, and an outage there must not block a deploy.
 
 All sources are asked at once and get 10 seconds to connect and list their tools, so one that hangs
-is left out without holding up the rest. A tool call gets 55 seconds.
+is left out without holding up the rest. A bundled server that is still starting is left out too, but
+goes on starting for up to 60 seconds. A tool call gets 55 seconds.
 
 ```bash
 docker exec shopping-mcp python /opt/shopping/healthcheck.py

@@ -4,6 +4,7 @@ A checkout is held to an allowlist: a field passes only if it is named here and 
 right form. A rule here never echoes a value, because a refused one may be personal.
 """
 
+import json
 import re
 
 
@@ -20,9 +21,9 @@ def quantity(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
-# IDs come from the shop, so their form is open, but without spaces or "@" they can't hold a
-# name, street or email address in plain text.
-ID = text(r"[^\s@]{1,1024}")
+# IDs come from the shop, so their form is open, but without spaces, "@", braces or quotes
+# they can't hold an address, an email or packed JSON.
+ID = text(r'[^\s@{}"]{1,1024}')
 COUNTRY = text(r"[A-Z]{2}")
 PLACE = text(r"[^\W\d_](?:[^\W\d_]|[ .'’-]){0,59}")  # no digits: a street line has a number
 POSTAL_CODE = text(r"[A-Za-z0-9][A-Za-z0-9 -]{1,7}")  # too short for ZIP+4 or a phone number
@@ -68,12 +69,15 @@ CALL = {
     "meta": {"idempotency-key": text(r"[A-Za-z0-9_-]{1,64}")},
 }
 
-# Parts of field names that hold personal or payment details, compared without case or separators.
+# Field names that hold personal or payment details, compared without case or separators: any name
+# containing one of these, and the short ones only as the whole name.
 PERSONAL = (
-    "address1", "address2", "addressline", "billing", "buyer", "cardnumber", "credential", "cvc",
-    "cvv", "email", "extendedaddress", "firstname", "fullname", "instrument", "lastname",
-    "payment", "phone", "street", "surname",
+    "billing", "birth", "buyer", "card", "contact", "credential", "cvc", "cvv", "email",
+    "instrument", "mobile", "passport", "payment", "phone", "recipient", "street",
 )  # fmt: skip
+PERSONAL_WHOLE = {"cell", "fax", "iban", "pan", "ssn", "tel"}
+PLACES = {"addresscountry", "addressregion", "addresslocality"}  # other addresses are refused
+NAMED = ("attributes", "selected")  # a product's attributes and options, the only `name` Shop has
 
 
 def filled(value: object) -> bool:
@@ -118,14 +122,32 @@ def _check(value: object, rule: object, name: str) -> None:
         raise Refused(name)
 
 
-def check_personal(value: object) -> None:
+def check_personal(value: object, parent: str = "") -> None:
     """Refuse filled personal fields, for the tools whose other fields are open-ended."""
-    if isinstance(value, list):
+    if isinstance(value, str) and value.lstrip()[:1] in ("{", "[", '"'):
+        try:
+            # As pairs, so a repeated field can't hide behind its last value.
+            unpacked = json.loads(value, object_pairs_hook=lambda pairs: [{k: v} for k, v in pairs])
+        except ValueError:
+            return
+        except RecursionError:
+            raise Refused(label(parent)) from None
+        check_personal(unpacked, parent)
+    elif isinstance(value, list):
         for child in value:
-            check_personal(child)
+            check_personal(child, parent)
     elif isinstance(value, dict):
         for key, child in value.items():
-            plain = re.sub(r"[^a-z0-9]", "", str(key).lower())
-            if filled(child) and any(word in plain for word in PERSONAL):
+            if filled(child) and personal(key, parent):
                 raise Refused(label(key))
-            check_personal(child)
+            check_personal(child, key)
+
+
+def personal(key: str, parent: str) -> bool:
+    plain = re.sub(r"[^a-z0-9]", "", key.lower())
+    return (
+        plain in PERSONAL_WHOLE
+        or any(word in plain for word in PERSONAL)
+        or ("address" in plain and plain not in PLACES)
+        or ("name" in plain and not (key == "name" and parent in NAMED))
+    )
