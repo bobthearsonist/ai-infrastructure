@@ -19,6 +19,8 @@ USER_AGENT_FILE="$HOME/.config/amazonorders/user-agent"
 NEKO_CONTAINER="mcp_playwright_personal"
 TIMER_LABEL="com.bobthearsonist.amazon-orders-neko-sync"
 TIMER_DST="$HOME/Library/LaunchAgents/${TIMER_LABEL}.plist"
+# The timer runs a copy, so it keeps working whatever the checkout has on it.
+TIMER_HOME="$HOME/.config/amazonorders/neko-sync"
 
 usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|test|login|jar|probe|neko-sync [--if-needed]|timer-install|timer-uninstall|bounce-gateway|reauth}"; exit 1; }
 
@@ -116,8 +118,8 @@ case "$cmd" in
     # about a missing extra rather than opening anything.
     echo "Opening Amazon sign-in in a browser. Complete it there (2FA included)."
     # A sign-in here belongs to this Mac's browser, not Neko's.
-    rm -f "$USER_AGENT_FILE"
     uvx --from 'amazon-orders[browser]' amazon-orders login --browser
+    rm -f "$USER_AGENT_FILE"
     "$0" jar
     echo "note: the bridge caches a pre-warmed child; run '$0 restart' so it"
     echo "      picks up a jar that did not exist when it started."
@@ -146,20 +148,32 @@ case "$cmd" in
     # Prefer the cached library, so a repair does not depend on PyPI answering.
     UV_FLAGS=(--offline)
     uv run -q --offline --no-project --with amazon-orders python -c '' 2>/dev/null || UV_FLAGS=(--refresh)
-    session() { AMAZON_CONSTANTS_CLASS=amazon_neko.NekoConstants PYTHONPATH="$HERE/lib" uv run -q "${UV_FLAGS[@]}" --no-project --with amazon-orders python "$HERE/bin/import-session.py" "$1"; }
-    if [ "${2:-}" = "--if-needed" ] && session check; then
-      exit 0
+    session() { AMAZON_REQUEST_TIMEOUT=60 AMAZON_CONSTANTS_CLASS=amazon_neko.NekoConstants PYTHONPATH="$HERE/lib" uv run -q "${UV_FLAGS[@]}" --no-project --with amazon-orders python "$HERE/bin/import-session.py" "$1"; }
+    if [ "${2:-}" = "--if-needed" ]; then
+      rc=0
+      session check || rc=$?
+      case "$rc" in
+        0) exit 0 ;;
+        3) ;; # signed out: repair below
+        *) echo "neko-sync: skipped, the session could not be checked"; exit 1 ;;
+      esac
     fi
+    date '+neko-sync: repairing at %F %T'
     if ! docker exec -i -w /app "$NEKO_CONTAINER" node - <"$HERE/bin/export-neko-cookies.js" | session import; then
       echo "neko-sync: FAILED. If Neko is signed out of amazon.com, sign in there and run this again."
       exit 1
     fi
     ;;
   timer-install)     # run `neko-sync --if-needed` every few hours
-    # Install from the main checkout: the timer runs the script at this path.
+    # Run again after changing the sync, to refresh the copy.
+    mkdir -p "$TIMER_HOME/bin" "$TIMER_HOME/lib"
+    cp "$HERE/manage.sh" "$TIMER_HOME/"
+    cp "$HERE/bin/export-neko-cookies.js" "$HERE/bin/import-session.py" "$TIMER_HOME/bin/"
+    cp "$HERE/lib/amazon_neko.py" "$TIMER_HOME/lib/"
+    install_lib
     mkdir -p "$HOME/Library/LaunchAgents"
     launchctl bootout "$DOMAIN/$TIMER_LABEL" 2>/dev/null || true
-    sed -e "s|__HOME__|$HOME|g" -e "s|__HERE__|$HERE|g" "$HERE/${TIMER_LABEL}.plist.template" > "$TIMER_DST"
+    sed -e "s|__HOME__|$HOME|g" -e "s|__HERE__|$TIMER_HOME|g" "$HERE/${TIMER_LABEL}.plist.template" > "$TIMER_DST"
     plutil -lint -s "$TIMER_DST"
     launchctl bootstrap "$DOMAIN" "$TIMER_DST"
     echo "installed $TIMER_LABEL (log: ~/Library/Logs/amazon-orders-neko-sync.log)"
@@ -167,6 +181,7 @@ case "$cmd" in
   timer-uninstall)
     launchctl bootout "$DOMAIN/$TIMER_LABEL" 2>/dev/null || true
     rm -f "$TIMER_DST"
+    rm -rf "$TIMER_HOME"
     echo "removed $TIMER_LABEL"
     ;;
   bounce-gateway)    # make mcpx re-dial this bridge

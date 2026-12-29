@@ -96,6 +96,8 @@
              (lib/amazon_neko.py). -->
         <key>AMAZON_CONSTANTS_CLASS</key>
         <string>amazon_neko.NekoConstants</string>
+        <key>AMAZON_REQUEST_TIMEOUT</key>
+        <string>60</string>
         <key>PYTHONPATH</key>
         <string>__HOME__/.config/amazonorders/python</string>
     </dict>
