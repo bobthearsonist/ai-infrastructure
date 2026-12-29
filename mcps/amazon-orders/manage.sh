@@ -13,6 +13,9 @@ PORT=7014
 ERR_LOG="$HOME/Library/Logs/amazon-orders-mcp.err.log"
 JAR="$HOME/.config/amazonorders/cookies.json"
 PROBE="$HERE/bin/probe-session.py"
+# The server loads lib/ from here, so the installed agent does not depend on this checkout.
+PYLIB="$HOME/.config/amazonorders/python"
+USER_AGENT_FILE="$HOME/.config/amazonorders/user-agent"
 NEKO_CONTAINER="mcp_playwright_personal"
 TIMER_LABEL="com.bobthearsonist.amazon-orders-neko-sync"
 TIMER_DST="$HOME/Library/LaunchAgents/${TIMER_LABEL}.plist"
@@ -23,7 +26,13 @@ usage() { echo "usage: $0 {install|uninstall|start|stop|restart|status|logs [N]|
 # template with this user's home. The destination is removed first: older
 # installs left a symlink there, and writing through it would overwrite the
 # template.
+install_lib() {
+  mkdir -p "$PYLIB"
+  cp "$HERE/lib/amazon_neko.py" "$PYLIB/"
+}
+
 render() {
+  install_lib
   mkdir -p "$HOME/Library/LaunchAgents"
   rm -f "$PLIST_DST"
   sed -e "s|__HOME__|$HOME|g" "$PLIST_TEMPLATE" > "$PLIST_DST"
@@ -106,6 +115,8 @@ case "$cmd" in
     # `uvx amazon-orders` does NOT pull in; without --from it exits complaining
     # about a missing extra rather than opening anything.
     echo "Opening Amazon sign-in in a browser. Complete it there (2FA included)."
+    # A sign-in here belongs to this Mac's browser, not Neko's.
+    rm -f "$USER_AGENT_FILE"
     uvx --from 'amazon-orders[browser]' amazon-orders login --browser
     "$0" jar
     echo "note: the bridge caches a pre-warmed child; run '$0 restart' so it"
@@ -135,7 +146,7 @@ case "$cmd" in
     # Prefer the cached library, so a repair does not depend on PyPI answering.
     UV_FLAGS=(--offline)
     uv run -q --offline --no-project --with amazon-orders python -c '' 2>/dev/null || UV_FLAGS=(--refresh)
-    session() { uv run -q "${UV_FLAGS[@]}" --no-project --with amazon-orders python "$HERE/bin/import-session.py" "$1"; }
+    session() { AMAZON_CONSTANTS_CLASS=amazon_neko.NekoConstants PYTHONPATH="$HERE/lib" uv run -q "${UV_FLAGS[@]}" --no-project --with amazon-orders python "$HERE/bin/import-session.py" "$1"; }
     if [ "${2:-}" = "--if-needed" ] && session check; then
       exit 0
     fi
