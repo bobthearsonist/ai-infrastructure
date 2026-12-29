@@ -1,32 +1,21 @@
 # Memory MCP Server - Dedicated stateful container
-# Single instance shared by all gateway stacks to avoid concurrent-write races
-FROM ghcr.io/sparfenyuk/mcp-proxy:latest
+# Single instance shared by all gateway stacks
+#
+# Pinned, like the server below: an unpinned base changes the proxy and Node.js
+# on any rebuild.
+FROM ghcr.io/sparfenyuk/mcp-proxy:v0.11.0
 
 # Install Node.js for the MCP server
 RUN apk add --no-cache nodejs npm
 
 # Pin the server at BUILD time instead of resolving `npx -y ...` at every
-# container start. Unpinned npx re-resolves "latest" on each start, which means
-# an upstream release silently lands in production AND re-inherits the
-# non-atomic saveGraph() bug that this image patches out below.
-ARG SERVER_MEMORY_VERSION=2026.7.4
-RUN npm install -g @modelcontextprotocol/server-memory@${SERVER_MEMORY_VERSION}
-
-# Make saveGraph() write atomically (temp file + rename). The script exits
-# non-zero if the upstream anchor is missing, so an upstream refactor breaks
-# the build loudly rather than shipping an unprotected writer.
-COPY patch-atomic-write.cjs /patch/patch-atomic-write.cjs
-RUN node /patch/patch-atomic-write.cjs
-
-# Report probable duplicate entities on create. Upstream dedupes on exact name
-# equality, which cannot see the duplicates that actually occur: "Context Lens"
-# vs "context-lens", or two entities sharing 47% of their observation text under
-# names sharing no tokens at all. Advisory only - it changes no control flow,
-# because an exact-name collision upstream drops the entity and its observations
-# silently rather than merging them, so matching more loosely would lose data.
-# Same fail-the-build-on-anchor-drift contract as the patch above.
-COPY patch-dedupe-warn.cjs /patch/patch-dedupe-warn.cjs
-RUN node /patch/patch-dedupe-warn.cjs
+# container start, so an upstream release never lands unannounced.
+# Gateways send overlapping calls, so the server must queue its writes; some
+# releases don't, and lose writes they confirmed. Run
+# tests/test_overlapping_writes.py before changing the version.
+# --engine-strict fails the build if the base image's Node.js is too old.
+ARG SERVER_MEMORY_VERSION=2.2.4
+RUN npm install -g --engine-strict @modelcontextprotocol/server-memory@${SERVER_MEMORY_VERSION}
 
 # Copy server configuration (compose also bind-mounts this read-only)
 COPY servers.json /config/servers.json
