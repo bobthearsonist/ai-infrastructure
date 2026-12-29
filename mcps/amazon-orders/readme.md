@@ -64,8 +64,10 @@ without signing in again:
 ./manage.sh timer-install       # do that automatically whenever the session drops
 ```
 
-Only amazon.com cookies are copied, and they are saved only after Amazon accepts them. The server
-reloads a changed jar itself, so nothing needs restarting. Neko and this server then share one
+Only amazon.com cookies are copied, and they are saved only after Amazon accepts them. Amazon also
+requires Neko's User-Agent with them, which `lib/amazon_neko.py` supplies. The server reloads a
+changed jar itself, but reads the User-Agent only at start: restart it after the first sync, or
+after switching between `login` and `neko-sync`. Neko and this server then share one
 Amazon session: if Amazon revokes it, both are signed out. Sign in again in the Neko viewer, which
 works from any device on the tailnet.
 
