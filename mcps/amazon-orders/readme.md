@@ -59,15 +59,20 @@ child at boot, and that child started before the jar existed.
 If the [Neko browser](../neko/README.md) is signed in to amazon.com, the session can be restored
 without signing in again:
 
+A bridge installed before this support needs re-rendering once: `./manage.sh install`, `stop`,
+`start`, then `bounce-gateway`.
+
 ```bash
 ./manage.sh neko-sync           # copy Neko's Amazon session into the jar
 ./manage.sh timer-install       # do that automatically whenever the session drops
 ```
 
 Only amazon.com cookies are copied, and they are saved only after Amazon accepts them. Amazon also
-requires Neko's User-Agent with them, which `lib/amazon_neko.py` supplies. The server reloads a
-changed jar itself, but reads the User-Agent only at start: restart it after the first sync, or
-after switching between `login` and `neko-sync`. Neko and this server then share one
+requires Neko's User-Agent with them, which `lib/amazon_neko.py` supplies. The server picks up a
+changed jar and User-Agent itself.
+
+`timer-install` copies the sync to `~/.config/amazonorders/neko-sync`; run it again after changing
+the sync. It logs to `~/Library/Logs/amazon-orders-neko-sync.log`. Neko and this server then share one
 Amazon session: if Amazon revokes it, both are signed out. Sign in again in the Neko viewer, which
 works from any device on the tailnet.
 
