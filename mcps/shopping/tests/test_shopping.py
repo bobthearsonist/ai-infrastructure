@@ -31,7 +31,7 @@ from starlette.middleware import Middleware as StarletteMiddleware
 import healthcheck
 import server as shopping
 from checkout import CHECKOUT, Refused, check_checkout, check_personal
-from server import build, is_rockauto, with_skills
+from server import build, is_rockauto, plain, shortened, with_skills
 from sources import SOURCES, enabled, exposed
 
 EXPECTED = {
@@ -171,6 +171,93 @@ async def test_listed_tools_reach_the_source(remotes, calls):
     async with Client(build(["shop"], remotes)) as client:
         await client.call_tool("shop_create_checkout", {"checkout": {"line_items": []}})
     assert calls == ["create_checkout"]
+
+
+PAGE = (
+    "<style>p {color: red}</style><p>Fits the 2019 <b>e-tron</b> &amp; Q5</p><script>x()</script><p>"
+    + "wide " * 9000
+)
+PRODUCT = {
+    "id": "gid://shopify/p/1",
+    "title": "Cabin filter",
+    "description": {"plain": PAGE},
+    "media": [
+        {"type": "image", "url": "https://a.test/1"},
+        {"type": "image", "url": "https://a.test/2"},
+    ],
+    "price_range": {"min": {"amount": 2196, "currency": "USD"}},
+    "variants": [
+        {
+            "id": "gid://shopify/ProductVariant/7",
+            "description": {"plain": PAGE},
+            "media": [
+                {"type": "image", "url": "https://a.test/1"},
+                {"type": "image", "url": "https://a.test/2"},
+            ],
+            "price": {"amount": 2196, "currency": "USD"},
+            "seller": {"domain": "a.test"},
+            "checkout_url": "https://a.test/cart/7:1",
+            "availability": {"available": True},
+        },
+        {"id": "gid://shopify/ProductVariant/8", "description": {"plain": "<p>Two pack</p>"}},
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "key", "limit"),
+    [
+        ("search_catalog", "products", 300),
+        ("lookup_catalog", "products", 300),
+        ("get_product", "product", 4000),
+    ],
+)
+async def test_catalog_results_are_short(tool, key, limit):
+    shop = FastMCP("shop")
+    whole = {
+        key: [PRODUCT] * 10 if key == "products" else PRODUCT,
+        "next": ["advice"],
+        "messages": [],
+    }
+    shop.tool(lambda: whole, name=tool, output_schema={"type": "object"})
+    async with Client(build(["shop"], {"shop": shop})) as client:
+        result = await client.call_tool(f"shop_{tool}", {})
+    data = result.structured_content
+    assert json.loads(result.content[0].text) == data and len(result.content) == 1
+    assert data["next"] == ["advice"] and data["messages"] == []
+    product = data[key][0] if key == "products" else data[key]
+    text = product["description"]["plain"]
+    assert text.startswith("Fits the 2019 e-tron & Q5 wide wide") and text.endswith("... [cut]")
+    assert limit <= len(text) <= limit + 10
+    assert product["media"] == PRODUCT["media"][:1]
+    first, second = product["variants"]
+    # Everything a pick needs stays as the source sent it; only the copies are gone.
+    assert first == {
+        k: v for k, v in PRODUCT["variants"][0].items() if k not in ("description", "media")
+    }
+    assert second == {"id": "gid://shopify/ProductVariant/8", "description": {"plain": "Two pack"}}
+    assert {k: product[k] for k in ("id", "title", "price_range")} == {
+        k: PRODUCT[k] for k in ("id", "title", "price_range")
+    }
+    assert len(result.content[0].text) < 15_000
+
+
+@pytest.mark.parametrize(
+    "data",
+    [{"products": None}, {"products": ["x", None, {"variants": "none"}]}, {"product": None}, {"error": "none"},
+     {"products": [{"description": None, "media": None, "variants": [None, {"description": 3}]}]}],
+)  # fmt: skip
+def test_unknown_catalog_shapes_pass_through(data):
+    assert shortened(data, 300) == data
+
+
+@pytest.mark.parametrize(
+    "page", ["<" * 200_000, "<script>" * 30_000, "<!--" * 50_000, "&" * 200_000, "<a " * 70_000]
+)
+def test_a_hostile_page_is_read_quickly(page):
+    start = time.monotonic()
+    assert len(plain(page, 300)) <= 310
+    assert time.monotonic() - start < 2
 
 
 CHECKOUT_TOOLS = ["shop_create_checkout", "shop_update_checkout"]

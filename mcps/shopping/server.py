@@ -4,9 +4,11 @@ sources.py holds the sources and the tool list; readme.md explains the choices.
 """
 
 import asyncio
+import json
 import os
 from contextlib import contextmanager
 from dataclasses import replace
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,7 +20,7 @@ from fastmcp.server.dependencies import fastmcp_request_ctx
 from fastmcp.server.middleware import Middleware
 from fastmcp.server.providers.proxy import ProxyClient, ProxyProvider
 from fastmcp.skills.provider import SkillsDirectoryProvider
-from fastmcp.tools.base import InputRequiredToolResult
+from fastmcp.tools.base import InputRequiredToolResult, ToolResult
 from mcp.shared.exceptions import MCPError
 
 from checkout import Refused, check_checkout, check_personal
@@ -40,6 +42,12 @@ PASS_ENV = (
 )  # fmt: skip
 
 ROCKAUTO = "https://www.rockauto.com/"
+
+# Characters of a product description passed on. Shop sends each store's page as HTML, again for
+# every variant; one search came to 590,000 characters, and claude.ai takes about 150,000.
+DESCRIPTION = {"shop_search_catalog": 300, "shop_lookup_catalog": 300, "shop_get_product": 4000}
+LONGEST_PAGE = 100_000  # characters of a store's HTML that are read at all
+COPIED = ("description", "media")  # what a variant repeats from its product
 
 INSTRUCTIONS = """\
 Finds and prices products. Nothing here can pay: a person finishes every purchase.
@@ -87,6 +95,10 @@ class Guard(Middleware):
             raise ToolError(error.error.message) from None
         if isinstance(result, InputRequiredToolResult):
             raise ToolError("The source asked for input from the user, which is refused here.")
+        if name in DESCRIPTION and result.structured_content:
+            data = shortened(result.structured_content, DESCRIPTION[name])
+            # The same data twice, as Shop sends it: some clients read only one of the two.
+            return ToolResult(json.dumps(data), data, result.meta, result.is_error)
         return result
 
     async def on_list_tools(self, context, call_next):
@@ -99,6 +111,68 @@ class Guard(Middleware):
             else tool
             for tool in await call_next(context)
         ]
+
+
+class PageText(HTMLParser):
+    """Collects the text of a page, without its scripts and styles."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts: list[str] = []
+        self.hidden = False
+
+    def handle_starttag(self, tag, attrs):
+        self.hidden = tag in ("script", "style")
+
+    def handle_endtag(self, tag):
+        self.hidden = False
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def plain(description: object, limit: int) -> object:
+    """A description as at most `limit` characters of plain text, in the shape it came in."""
+    if isinstance(description, dict):
+        texts = [text for text in description.values() if isinstance(text, str)]
+        return {"plain": plain(texts[0], limit)} if texts else {}
+    if not isinstance(description, str):
+        return description
+    page = PageText()
+    page.feed(description[:LONGEST_PAGE])
+    page.close()
+    text = " ".join(" ".join(page.parts).split())
+    return text if len(text) <= limit else text[:limit].rstrip() + " ... [cut]"
+
+
+def shortened(data: dict, limit: int) -> dict:
+    """Catalog results with short descriptions, one image each, and no copies in the variants."""
+
+    def short(item: object, parent: dict | None = None) -> object:
+        if not isinstance(item, dict):
+            return item
+        item = {
+            k: v for k, v in item.items() if k not in COPIED or not parent or v != parent.get(k)
+        }
+        if "description" in item:
+            item["description"] = plain(item["description"], limit)
+        if isinstance(item.get("media"), list):
+            item["media"] = item["media"][:1]
+        return item
+
+    def product(item: object) -> object:
+        result = short(item)
+        if isinstance(result, dict) and isinstance(result.get("variants"), list):
+            result["variants"] = [short(variant, item) for variant in result["variants"]]
+        return result
+
+    data = dict(data)
+    if isinstance(data.get("products"), list):
+        data["products"] = [product(item) for item in data["products"]]
+    if "product" in data:
+        data["product"] = product(data["product"])
+    return data
 
 
 @contextmanager
