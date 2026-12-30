@@ -93,6 +93,6 @@ indexer_cwd: /app
 lockfile: /app/.watcher-repos-public.lock
 
 debounce_seconds: 300
-poll_interval_seconds: 30
+poll_interval_seconds: 300
 min_interval_seconds: 600
 idle_only: true

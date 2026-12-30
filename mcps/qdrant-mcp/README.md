@@ -211,8 +211,8 @@ legend bottom left
   <back:#BBDEFB>     </back>  work scope (Work)
   <back:#C8E6C9>     </back>  public + personal repos
   <back:#FFE0B2>     </back>  Obsidian notes
-  <size:10>Cadence — repo watchers: poll 30s · debounce 300s · min interval 600s</size>
-  <size:10>Cadence — obsidian-watcher: poll 2s · debounce 30s · min interval 60s</size>
+  <size:10>Cadence — repo watchers: poll 300s · debounce 300s · min interval 600s</size>
+  <size:10>Cadence — obsidian-watcher: poll 30s · debounce 30s · min interval 60s</size>
 endlegend
 
 @enduml
@@ -738,8 +738,8 @@ Differs between code and notes — code changes arrive in build-sized bursts, no
 
 | Sidecar | Poll | Debounce | Min interval |
 |---|---|---|---|
-| `repo-watcher-work`, `repo-watcher-public` | 30s | 300s | 600s |
-| `obsidian-watcher` | 2s | 30s | 60s |
+| `repo-watcher-work`, `repo-watcher-public` | 300s | 300s | 600s |
+| `obsidian-watcher` | 30s | 30s | 60s |
 
 ### Why one lane can freeze while the others are fine
 

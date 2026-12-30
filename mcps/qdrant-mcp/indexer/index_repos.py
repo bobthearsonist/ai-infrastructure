@@ -200,11 +200,16 @@ def can_skip_hash(prev: dict, st: os.stat_result) -> bool:
     plus "mtime_ns" and "size" once a run has recorded them (older entries
     lack both). st is the stat walk_repo took before this run read the file.
 
-    False is always safe: the caller then hashes the file and compares.
+    False is always safe: the caller then hashes the file and compares. A blank
+    hash marks a file to embed again (run_state.mark_stale), whatever its stat
+    says.
     """
-    # TODO: decide when the stat fingerprint is trustworthy enough to skip
-    # the hash.
-    return False
+    return (
+        bool(prev["hash"])
+        and "mtime_ns" in prev
+        and prev["mtime_ns"] == st.st_mtime_ns
+        and prev.get("size") == st.st_size
+    )
 
 
 def chunk_code(content: str, language: str, max_chars: int) -> list[str]:
