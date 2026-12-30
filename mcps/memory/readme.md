@@ -28,9 +28,14 @@ clients' calls through one session without waiting for each to finish, so the se
 writes one at a time. The pinned release queues them, holds `memory.jsonl.lock` while it writes,
 and replaces the file in one step.
 
+- Overlapping writes wait in line, and each one rewrites the whole file. On a slow bind mount, 20 at
+  once can take about a minute. A client can time out although its write was saved, so check before
+  repeating it.
 - If the container is killed during a write, the lock stays behind. The next write waits up to 30
-  seconds, then clears it. On a Windows bind mount this can leave a `memory.jsonl.lock.*.stale`
-  file, which is safe to delete.
+  seconds, then clears it. If `memory.jsonl.lock.break` was left too, one write can fail after that
+  wait before writes recover.
+- A kill can also leave `.tmp` files, and on a Windows bind mount `memory.jsonl.lock.*.stale` files.
+  Both are safe to delete once no write is running.
 - `create_relations` and `add_observations` refuse the whole call if an entity it names doesn't exist.
 - `create_entities` skips a name that already exists and lists it under `skipped`. Use
   `add_observations` to extend an entity.
@@ -48,10 +53,13 @@ docker image rm memory-mcp-test
 
 In Git Bash, set `MSYS_NO_PATHCONV=1` for the `docker run`.
 
-To deploy, tag the running image so that it can be restored, then recreate the container and
-restart the gateway. mcpx doesn't reconnect to a restarted SSE backend by itself.
+To deploy, merge the change and pull it into the checkout that the container is built from.
+Otherwise the build silently uses the old source. Then tag the running image so that it can be
+restored, recreate the container and restart the gateway. Memory is down for about 13 seconds, and
+mcpx doesn't reconnect to a restarted SSE backend by itself.
 
 ```bash
+git pull --ff-only
 docker tag memory-memory-mcp:latest memory-memory-mcp:rollback
 docker compose build
 docker compose up -d
