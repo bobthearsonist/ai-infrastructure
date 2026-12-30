@@ -45,7 +45,7 @@ ROCKAUTO = "https://www.rockauto.com/"
 
 # Characters of a product description passed on. Shop sends each store's page as HTML, again for
 # every variant; one search came to 590,000 characters, and claude.ai takes about 150,000.
-DESCRIPTION = {"shop_search_catalog": 300, "shop_lookup_catalog": 300, "shop_get_product": 4000}
+DESCRIPTION = {"shop_search_catalog": 300, "shop_lookup_catalog": 300, "shop_get_product": 15_000}
 LONGEST_PAGE = 100_000  # characters of a store's HTML that are read at all
 COPIED = ("description", "media")  # what a variant repeats from its product
 
@@ -98,7 +98,9 @@ class Guard(Middleware):
         if name in DESCRIPTION and result.structured_content:
             data = shortened(result.structured_content, DESCRIPTION[name])
             # The same data twice, as Shop sends it: some clients read only one of the two.
-            return ToolResult(json.dumps(data), data, result.meta, result.is_error)
+            return ToolResult(
+                json.dumps(data, ensure_ascii=False), data, result.meta, result.is_error
+            )
         return result
 
     async def on_list_tools(self, context, call_next):
@@ -143,7 +145,8 @@ def plain(description: object, limit: int) -> object:
     page.feed(description[:LONGEST_PAGE])
     page.close()
     text = " ".join(" ".join(page.parts).split())
-    return text if len(text) <= limit else text[:limit].rstrip() + " ... [cut]"
+    whole = len(text) <= limit and len(description) <= LONGEST_PAGE
+    return text if whole else text[:limit].rstrip() + " ... [cut]"
 
 
 def shortened(data: dict, limit: int) -> dict:

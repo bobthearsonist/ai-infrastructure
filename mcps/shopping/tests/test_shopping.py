@@ -174,7 +174,7 @@ async def test_listed_tools_reach_the_source(remotes, calls):
 
 
 PAGE = (
-    "<style>p {color: red}</style><p>Fits the 2019 <b>e-tron</b> &amp; Q5</p><script>x()</script><p>"
+    "<style>p {color: red}</style><p>Fits the 2019 <b>e-tron</b> &amp; Q5 für</p><script>x()</script><p>"
     + "wide " * 9000
 )
 PRODUCT = {
@@ -209,7 +209,7 @@ PRODUCT = {
     [
         ("search_catalog", "products", 300),
         ("lookup_catalog", "products", 300),
-        ("get_product", "product", 4000),
+        ("get_product", "product", 15_000),
     ],
 )
 async def test_catalog_results_are_short(tool, key, limit):
@@ -224,10 +224,11 @@ async def test_catalog_results_are_short(tool, key, limit):
         result = await client.call_tool(f"shop_{tool}", {})
     data = result.structured_content
     assert json.loads(result.content[0].text) == data and len(result.content) == 1
+    assert "für" in result.content[0].text
     assert data["next"] == ["advice"] and data["messages"] == []
     product = data[key][0] if key == "products" else data[key]
     text = product["description"]["plain"]
-    assert text.startswith("Fits the 2019 e-tron & Q5 wide wide") and text.endswith("... [cut]")
+    assert text.startswith("Fits the 2019 e-tron & Q5 für wide") and text.endswith("... [cut]")
     assert limit <= len(text) <= limit + 10
     assert product["media"] == PRODUCT["media"][:1]
     first, second = product["variants"]
@@ -239,7 +240,7 @@ async def test_catalog_results_are_short(tool, key, limit):
     assert {k: product[k] for k in ("id", "title", "price_range")} == {
         k: PRODUCT[k] for k in ("id", "title", "price_range")
     }
-    assert len(result.content[0].text) < 15_000
+    assert len(result.content[0].text) < 17_000
 
 
 @pytest.mark.parametrize(
@@ -258,6 +259,11 @@ def test_a_hostile_page_is_read_quickly(page):
     start = time.monotonic()
     assert len(plain(page, 300)) <= 310
     assert time.monotonic() - start < 2
+
+
+def test_text_after_the_part_that_is_read_leaves_a_mark():
+    page = "<p>Fits all</p><img src='" + "A" * 100_000 + "'><p>Not the Q5</p>"
+    assert plain(page, 300) == "Fits all ... [cut]"
 
 
 CHECKOUT_TOOLS = ["shop_create_checkout", "shop_update_checkout"]
