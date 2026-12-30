@@ -34,7 +34,9 @@ All of it is HTTPS on port 443. FastMCP's and the NHTSA server's usage reporting
 What to know about each:
 
 - **shop** returns shipping options and their prices from `create_checkout`, given only a country,
-  city, state and postal code. Tax and arrival dates may be missing.
+  city, state and postal code. Tax and arrival dates may be missing. Its catalog tools send each
+  store's page as HTML, once per variant, which made results too big for web apps. The server passes
+  on short plain text and one image, and leaves out what a variant repeats from its product.
 - **shopsavvy** works without a key, up to 10 calls a minute and 100 an hour.
 - **nhtsa** downloads NHTSA's bulk files for broad recall searches and investigations, which is
   most of the container's memory growth.
