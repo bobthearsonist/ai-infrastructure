@@ -1,78 +1,71 @@
 ---
 name: qdrant-indexer
-description: >-
-  Run and configure the Qdrant repo and Obsidian indexers behind semantic
-  search. Use when adding or removing an indexed repository, changing which
-  collection a vault folder goes to, re-indexing, setting the indexers up on
-  another machine or GPU, or when semantic search returns stale or missing
-  results.
+description: Run and configure the Qdrant repository and Obsidian indexers in mcps/qdrant-mcp, which feed semantic search. Use when adding or removing an indexed repository, changing which collection a vault folder goes to, indexing again, setting the indexers up on another machine or GPU, or when the index is known to be stale or to lack data. To search, or after an empty search, use qdrant-search.
 ---
 
 # Qdrant Indexer
 
-The code and its documentation are in the public ai-infrastructure repository,
-`mcps/qdrant-mcp/`. Read its `README.md` before changing setup, embedding hardware,
-MCP servers or watchers. This skill covers only what is private to this deployment.
+Read [`mcps/qdrant-mcp/README.md`](../../../mcps/qdrant-mcp/README.md) first. It covers setup,
+collections, watchers and embedding hardware. This skill adds which file to change, how to run the
+indexers safely, and what to ask the user. Paths and commands start at the repository root.
 
-## Where to edit
+## Use the checkout that is running
+
+Work in the checkout the containers were started from:
+
+```bash
+docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' qdrant-mcp
+```
+
+Don't run compose or `run.sh` from another worktree. It lacks the ignored `.env` and config files,
+but its compose project has the same name, so it can replace the running containers.
+
+## Choose the file
 
 | Change | File |
 |---|---|
-| Vault folder to collection routing | the private `config/qdrant-mcp/<machine>/indexer.yaml` |
-| Repositories in code search | same folder, `repos-public.yaml` or `repos-work.yaml` |
-| MCP servers over the collections | same folder, `servers.json` |
-| Code, compose files, examples, docs | ai-infrastructure `mcps/qdrant-mcp/` |
+| Vault folder to collection routing | `mcps/qdrant-mcp/indexer/indexer.yaml` |
+| Repositories in code search | `mcps/qdrant-mcp/indexer/repos-public.yaml` or `repos-work.yaml` |
+| MCP servers over the collections | `mcps/qdrant-mcp/servers.json` |
+| Code, compose files, examples, docs | tracked files in `mcps/qdrant-mcp/` |
 
-ai-infrastructure is public: never put employer, vault, folder or private
-repository names in it. `config/qdrant-mcp/README.md` says how a machine picks
-its folder.
+A machine can keep the first three elsewhere
+([Private configs](../../../mcps/qdrant-mcp/README.md#private-configs)). To see the files in use
+without opening `.env`, list the mounts of `qdrant-mcp` or of the watcher concerned:
 
-## Collections
+```bash
+docker inspect -f '{{json .Mounts}}' obsidian-watcher
+```
 
-| Collection | MCP server | Holds |
-|---|---|---|
-| `notes-work` | `qdrant-notes-work` | the `0 Work` vault folder |
-| `notes-personal` | `qdrant-notes-personal` | every other vault note |
-| `code-work__jina` | `qdrant-code-work` | work repositories |
-| `code-public__jina` | `qdrant-code-public` | personal repositories |
+Collection names can differ from the README's table. `COLLECTION_NAME` in `servers.json` decides
+which one a server searches.
 
-`config/qdrant-mcp/README.md` says which corpora each machine has. Check live names
-with `curl -s http://localhost:6333/collections`.
+This repository is public: never put employer, vault, folder or private repository names in a
+tracked file.
 
 ## Run
 
-From `mcps/qdrant-mcp/indexer/`, always through `run.sh`:
-
 ```bash
-./run.sh obsidian
-REPOS_CONFIG=repos-public.yaml ./run.sh repos
+bash mcps/qdrant-mcp/indexer/run.sh obsidian
+REPOS_CONFIG=repos-public.yaml bash mcps/qdrant-mcp/indexer/run.sh repos
 ```
 
-- `run.sh repos` indexes the **work** corpus unless `REPOS_CONFIG` says otherwise.
-  Always set it on a machine without a work corpus.
-- Never run a bare `docker compose up -d`: it also starts the watchers this machine
-  has no config for. Name the services.
-- Runs are incremental, and the watchers start them on their own: within a couple
-  of minutes for notes, about 15 for code. Add `--dry-run` to preview.
-- After changing vault routing, run `./run.sh obsidian`. It moves the affected notes
-  between collections; `--force` is not needed.
-- After adding a repository, run the indexer for it, then restart that corpus's
-  watcher, which reads its repository list only at startup. After changing
-  `servers.json`, restart `qdrant-mcp`.
-- Removing a repository from the config keeps its points. Delete them from the
-  collection by `metadata.repo`, with the user's OK.
-- Ask before using `--force`: it re-embeds everything, which can take hours for
-  code on a CPU.
-- `INDEXER_ACCEL=cpu|nvidia|intel` in `mcps/qdrant-mcp/.env` sets what a machine
-  embeds on. It has no default; if compose reports it missing, ask the user which
-  to use. The user edits that file: agents may not read it.
+- Set `REPOS_CONFIG` on every `repos` run. Without it the run uses `repos-work.yaml`, which not
+  every machine has.
+- After changing the routing or a repository list, run the indexer that reads that file to see the
+  result, then restart its watcher so that it follows the change.
+- Removing a repository from its list keeps its points. Delete them from the collection by
+  `metadata.repo`, with the user's OK. The index state still lists its files, so if it is added
+  back later, only `--force` brings unchanged files back.
+- Ask before using `--force`. For code on a CPU it can take hours.
+- If compose reports that `INDEXER_ACCEL` is missing, ask the user which value to use and let them
+  edit `mcps/qdrant-mcp/.env`.
 
-Restarting or recreating these containers affects every session: load
-`resource-coordination` and claim `qdrant-mcp:` first.
+Restarting or recreating these containers affects every session on the machine. If the
+`resource-coordination` skill is installed, load it and claim the `qdrant-mcp` stack first.
 
 ## Stale results
 
-Each watcher can freeze on its own while the others look healthy, so check the one
-behind the collection concerned. `lockfile present` in its log is normal while a run
-is in progress. Follow the README's section on frozen lanes to tell a stale lock from
-a live one before removing it.
+Check the watcher behind that collection, and follow
+[Why one lane can freeze](../../../mcps/qdrant-mcp/README.md#why-one-lane-can-freeze-while-the-others-are-fine)
+before removing a lock.
