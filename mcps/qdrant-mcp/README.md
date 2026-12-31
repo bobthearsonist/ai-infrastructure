@@ -270,12 +270,15 @@ cp servers.json.example servers.json
 # Say what this machine embeds on (see Embedding hardware)
 echo 'INDEXER_ACCEL=<cpu, nvidia or intel>' >> .env
 
-# Build and start
-docker compose up -d --build
+# Build and start the database and the MCP server. Without service names this
+# also starts every watcher, even those this machine has no config for.
+docker compose up -d --build qdrant qdrant-mcp
 
-# Rebuild after config changes
-docker compose up -d --build && docker compose restart
+# After changing servers.json
+docker compose restart qdrant-mcp
 ```
+
+Then start the [watchers](#watcher-sidecars-auto-reindex) this machine needs.
 
 ### Indexer
 
@@ -695,8 +698,9 @@ QDRANT_MCP_CONFIG=/path/to/private-repo/config/qdrant-mcp/servers.json
 They default to `./indexer` and `./servers.json`. Copy each `*.example` to start.
 
 The containers mount these files, but most are read only at startup. Restart the watcher
-after changing its repo list, skip rules or `watcher-*.yaml`, and `qdrant-mcp` after changing
-`servers.json`.
+after changing its repo list, vault routing, skip rules or `watcher-*.yaml`; it also runs its
+indexer when it starts. After changing `servers.json`, restart `qdrant-mcp`, then `mcpx`
+([recovery order](#recovery-order)).
 
 The containers also need `VAULT_PATH` (the vault) and `REPOS_BASE` (the folder holding the
 repositories), in the environment or in `.env`. `run.sh` reads both from `~/ai/local.yaml`.
