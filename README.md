@@ -352,6 +352,26 @@ ai-infrastructure/
 | ------- | ----------- | ------ |
 | [agentgateway](gateways/agentgateway/readme.md) | Linux Foundation MCP gateway — routes to 10+ backends, stateless SSE, CORS, OTLP traces | ✅ Running |
 | [mcpx](mcps/mcpx/) | Lunar.dev MCP gateway — tool grouping, per-consumer auth/RBAC, control plane UI | ✅ Running |
+| [LiteLLM](https://docs.litellm.ai/docs/mcp) | BerriAI LLM proxy with an MCP gateway — one endpoint for many MCP servers, per-key/team tool permissions, spend tracking, OTel GenAI + MCP spans, Prometheus | 🔍 Evaluating |
+
+**LiteLLM as an alternative to agentgateway (evaluation, 2026-12).** Its strengths are on the
+LLM side: virtual keys, budgets and a spend UI across providers, plus guardrail tests. agentgateway
+is stronger as an MCP edge: a single Rust binary with YAML config and no database, CEL authorization
+over JWT claims, and RFC 9728 protected-resource metadata. Treat LiteLLM's security record as a
+deciding factor:
+
+- Two supply-chain compromises in 2026: PyPI `1.82.7`/`1.82.8` ([March](https://docs.litellm.ai/blog/security-update-march-2026))
+  and `1.107.0` on PyPI and Docker, including the `latest` and `main-stable` tags
+  ([October](https://docs.litellm.ai/blog/security-incident-oct-21-2026)). The October images
+  carried valid signatures because the attacker ran the project's own release workflow.
+- Several CVEs in CISA's Known Exploited Vulnerabilities catalog, most in the MCP and admin
+  surfaces. Examples: CVE-2026-42208 (pre-auth SQL injection), CVE-2026-42271 (MCP test
+  endpoints run arbitrary stdio commands) and CVE-2026-59822 (MCP OAuth fallback accepts any
+  Bearer token).
+
+If it is adopted: pin images by digest, never expose it to the internet, put it behind a reverse
+proxy that validates the Host header, and block `/mcp-rest/test/*`, `/prompts/test` and
+`/guardrails/test_custom_code`.
 
 ### MCP Servers
 
