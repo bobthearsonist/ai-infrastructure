@@ -72,7 +72,8 @@ requires Neko's User-Agent with them, which `lib/amazon_neko.py` supplies. The s
 changed jar and User-Agent itself.
 
 `timer-install` copies the sync to `~/.config/amazonorders/neko-sync`; run it again after changing
-the sync. It logs to `~/Library/Logs/amazon-orders-neko-sync.log`.
+the sync. It logs to `~/Library/Logs/amazon-orders-neko-sync.log`, and a failed repair also raises a
+notification on this Mac.
 
 Neko and this server share one Amazon session: if Amazon revokes it, both are signed out. Sign in
 again in the Neko viewer, which works from any device on the tailnet.
