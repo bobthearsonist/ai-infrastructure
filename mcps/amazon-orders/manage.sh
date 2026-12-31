@@ -161,6 +161,7 @@ case "$cmd" in
     date '+neko-sync: repairing at %F %T'
     if ! docker exec -i -w /app "$NEKO_CONTAINER" node - <"$HERE/bin/export-neko-cookies.js" | session import; then
       echo "neko-sync: FAILED. If Neko is signed out of amazon.com, sign in there and run this again."
+      osascript -e 'display notification "Sign in to amazon.com in the Neko browser." with title "Amazon orders: repair failed"' || true
       exit 1
     fi
     ;;
