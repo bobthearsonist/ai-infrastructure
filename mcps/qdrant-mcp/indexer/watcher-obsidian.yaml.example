@@ -54,8 +54,9 @@ debounce_seconds: 30
 
 # Filesystem polling cadence. PollingObserver is required across the
 # Windows host → Linux container bind-mount boundary; inotify won't fire.
-# 2s is cheap on CPU and snappy enough for save-driven workflows.
-poll_interval_seconds: 2
+# The pause between walks, not the period: a walk of a large vault over the
+# bind mount takes many seconds, so a short pause means polling nonstop.
+poll_interval_seconds: 30
 
 # Hard floor between consecutive runs even under continuous editing —
 # prevents back-to-back reindexes during marathon writing sessions.

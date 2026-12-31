@@ -127,6 +127,38 @@ class IndexerTest(unittest.TestCase):
         self.run_indexer()
         self.assertEqual(len(FakePipeline.embedded), 2)
 
+    def test_unchanged_file_is_not_read_again(self):
+        (self.repo / "a.py").write_text("alpha line one\nbeta line two")
+        self.run_indexer()
+        with mock.patch.object(index_repos, "file_hash") as file_hash:
+            self.run_indexer()
+        file_hash.assert_not_called()
+
+    def test_same_size_edit_with_a_new_mtime_is_embedded(self):
+        source = self.repo / "a.py"
+        source.write_text("alpha line one")
+        self.run_indexer()
+        before = source.stat()
+        source.write_text("gamma line two")
+        os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+        FakePipeline.embedded.clear()
+        self.run_indexer()
+        self.assertEqual(len(FakePipeline.embedded), 1)
+        self.assertIn("gamma line two", FakePipeline.embedded[0])
+
+    def test_touched_file_is_hashed_once_then_skipped(self):
+        source = self.repo / "a.py"
+        source.write_text("alpha line one")
+        self.run_indexer()
+        before = source.stat()
+        os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))
+        FakePipeline.embedded.clear()
+        with mock.patch.object(index_repos, "file_hash", side_effect=index_repos.file_hash) as file_hash:
+            self.run_indexer()
+            self.run_indexer()
+        self.assertEqual(file_hash.call_count, 1)
+        self.assertEqual(FakePipeline.embedded, [])
+
     def test_file_missed_by_a_forced_run_is_embedded_by_the_next_one(self):
         (self.repo / "a.py").write_text("a")
         self.run_indexer()
