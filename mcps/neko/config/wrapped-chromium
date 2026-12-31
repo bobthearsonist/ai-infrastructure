@@ -8,8 +8,13 @@
 #    --user-data-dir). Locks embed the container hostname, which changes on
 #    every recreate; a leftover lock stalls Chromium on a "profile in use" dialog
 #    and CDP never comes up.
+#  - an exit within MIN_UPTIME seconds of launch waits RETRY_DELAY before
+#    returning. With RESTART_APP the image's watchdog relaunches a second after
+#    this script ends, with no backoff of its own.
 
 BIN=/usr/bin/chromium
+MIN_UPTIME=10
+RETRY_DELAY=15
 
 # Cleanup
 if ! pgrep chromium > /dev/null;then
@@ -26,6 +31,7 @@ if [ "${PELORUS,,}" == "true" ]; then
   ACCESSIBILITY="--force-renderer-accessibility"
 fi
 
+SECONDS=0
 ${BIN} \
   --password-store=basic \
   --simulate-outdated-no-au='Tue, 31 Dec 2099 23:59:59 GMT' \
@@ -35,3 +41,7 @@ ${BIN} \
   ${WAYLAND} \
   ${ACCESSIBILITY} \
    "$@" > /dev/null 2>&1
+
+if (( SECONDS < MIN_UPTIME )); then
+  sleep "${RETRY_DELAY}"
+fi
