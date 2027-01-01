@@ -2,13 +2,13 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": [
     "Run by the self-hosted Renovate in Gitea's homelab/renovate-runner (GitHub step). It opens pull requests and never merges.",
-    "Scope starts at mcps/flair-mcp; widen includePaths one folder at a time, checking each folder's pins first."
+    "Covers the folders in includePaths; widen it one folder at a time, checking each folder's pins first."
   ],
   "extends": ["config:recommended", "docker:pinDigests"],
   "dependencyDashboard": true,
   "dependencyDashboardTitle": "Renovate dependency dashboard",
-  "enabledManagers": ["dockerfile", "custom.regex"],
-  "includePaths": ["mcps/flair-mcp/**"],
+  "enabledManagers": ["dockerfile", "custom.regex", "npm", "pep621"],
+  "includePaths": ["mcps/flair-mcp/**", "mcps/shopping/**"],
   "labels": ["renovate"],
   "prConcurrentLimit": 10,
   "prHourlyLimit": 0,
@@ -34,20 +34,65 @@
       "groupName": "flair-mcp images"
     },
     {
-      "description": "A major on any image waits for approval on the dashboard, in its own PR.",
+      "description": "Docker images in one folder move together in one PR.",
       "matchDatasources": ["docker"],
+      "matchFileNames": ["mcps/shopping/**"],
+      "groupName": "shopping images"
+    },
+    {
+      "description": "A major waits for approval on the dashboard, in its own PR.",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true,
       "addLabels": ["manual-upgrade"]
     },
     {
-      "description": "A source commit pin runs new code with the backend's credential: every new commit waits for approval on the dashboard, in its own PR.",
+      "description": "A source commit pin runs new code: every new commit waits for approval on the dashboard, in its own PR.",
       "matchDatasources": ["git-refs"],
       "dependencyDashboardApproval": true,
-      "addLabels": ["manual-upgrade"],
+      "addLabels": ["manual-upgrade"]
+    },
+    {
+      "description": "Flair's source runs with the backend's credential.",
+      "matchDatasources": ["git-refs"],
+      "matchFileNames": ["mcps/flair-mcp/**"],
       "prBodyNotes": [
         "**New code runs with a credential.** Read the commit diff on the source branch before merging; the built image holds the service's OAuth secret.",
         "**Merging does not deploy.** Rebuild with `docker compose up -d --build` in the backend's folder, then restart mcpx (see `mcps/mcpx/readme.md`) so it reconnects."
+      ]
+    },
+    {
+      "description": "Shopping stays on Node 24 (version traps in its readme) and Python 3.13 (set in two images and pyproject.toml, so it moves by hand). Digest updates still come.",
+      "matchFileNames": ["mcps/shopping/**"],
+      "matchPackageNames": ["node", "python"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    },
+    {
+      "description": "The MCP servers bundled in shopping move together in one PR.",
+      "matchManagers": ["npm"],
+      "matchFileNames": ["mcps/shopping/**"],
+      "groupName": "shopping MCP servers"
+    },
+    {
+      "description": "Shopping's test tools move together in one PR.",
+      "matchManagers": ["pep621"],
+      "matchDepTypes": ["dependency-groups"],
+      "matchFileNames": ["mcps/shopping/**"],
+      "groupName": "shopping test tools"
+    },
+    {
+      "description": "Shopping's bundled MCP servers and FastMCP are third-party code that can change what the tools do: every update waits for approval on the dashboard.",
+      "matchDepTypes": ["dependencies", "project.dependencies"],
+      "matchFileNames": ["mcps/shopping/**"],
+      "dependencyDashboardApproval": true,
+      "addLabels": ["manual-upgrade"]
+    },
+    {
+      "description": "Shopping runs on the Mac and on the edge, and a merge updates neither.",
+      "matchFileNames": ["mcps/shopping/**"],
+      "prBodyNotes": [
+        "**Read what changed, then run the tests** (see \"Test\" in `mcps/shopping/readme.md`). The bundled servers, RockAuto's source and FastMCP are third-party code that can change what the tools do. New tools stay hidden until they are listed in `mcps/shopping/sources.py` and `mcps/mcpx/app.yaml`, and for the edge in homelab-edge.",
+        "**Merging does not deploy.** On the Mac, pull `main` and rebuild with `docker compose up -d --build` in `mcps/shopping`. The edge runs its own copy, which needs a separate deploy from homelab-edge."
       ]
     }
   ]
