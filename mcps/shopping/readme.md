@@ -135,10 +135,11 @@ When you add a protection, take it out once and check that a test fails.
 
 ## Updates
 
-Renovate opens pull requests for the pins in the `Dockerfile`, `node/` and `pyproject.toml`; the
-bundled servers, RockAuto, FastMCP and every major first wait for a tick on its dependency dashboard
-(rules in [renovate.json](../../renovate.json)). Merging deploys nothing: run the tests, rebuild here,
-and deploy the edge's copy separately from homelab-edge.
+Renovate opens pull requests for the pins in the `Dockerfile`, `node/` and `pyproject.toml`, except
+new Node and Python versions, which move by hand. The bundled servers, RockAuto, FastMCP and majors
+first wait for a tick on its dependency dashboard (rules in [renovate.json](../../renovate.json)).
+Merging deploys nothing: run the tests, rebuild here, and deploy the edge's copy separately from
+homelab-edge.
 
 ## Add a source or a tool
 
