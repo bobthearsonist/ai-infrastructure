@@ -16,6 +16,8 @@ agentgateway ──metrics──► Prometheus ◄──┘
                               Jaeger ◄──┘ (trace queries)
 ```
 
+**All data comes from agentgateway.** mcpx sends none, and every client uses mcpx, so the dashboards stay empty while agentgateway is stopped.
+
 ## Components
 
 | Service | Port | Purpose |
@@ -28,7 +30,7 @@ agentgateway ──metrics──► Prometheus ◄──┘
 ## Quick Start
 
 ```bash
-docker-compose up -d
+docker compose up -d
 ```
 
 ## Access

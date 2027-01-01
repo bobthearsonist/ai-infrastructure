@@ -4,6 +4,26 @@ How each AI client connects to the MCP servers behind [mcpx](../mcps/mcpx/readme
 
 Instructions, skills, agents, plugins and permission rules come from the `ai` repository. Its [Client setup](https://github.com/bobthearsonist/ai/blob/main/docs/client-support.md) comes first.
 
+```mermaid
+%%{init: {"theme": "neutral"}}%%
+graph TB
+  http["Claude Code, Copilot CLI,<br/>VS Code, OpenCode, Goose"]:::outside
+  desktop["Claude Desktop,<br/>Muse Code"]:::outside
+  area["Area agents, inside<br/>one of the clients"]:::outside
+  bridge["mcpx-bridge<br/>reads the key from its file"]:::ours
+  gateway["mcpx, port 9000"]:::ours
+  tools["The tools that app.yaml<br/>allows for the tag"]:::ours
+  http -->|"HTTP, with the key<br/>and the client's tag"| gateway
+  desktop -->|"start it with<br/>the client's tag"| bridge
+  area -->|"start it with<br/>an area tag"| bridge
+  bridge -->|"HTTP, with the key<br/>and that tag"| gateway
+  gateway -->|"shows only"| tools
+  classDef ours fill:#dcebfb,stroke:#1f5fa8,stroke-width:2px,color:#0d2743
+  classDef outside fill:#f3f5f7,stroke:#8a949e,color:#22272c
+```
+
+*D1. The two ways to the gateway. Blue is this repository, grey is outside it.*
+
 ## MCP Config File Locations
 
 Each client documents where it reads MCP servers and in what format, and those details change between releases, so read the client's own page. The mcpx entry for each client is under [Connection Patterns](#connection-patterns).
