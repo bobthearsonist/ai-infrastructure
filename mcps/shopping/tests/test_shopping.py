@@ -31,7 +31,7 @@ from starlette.middleware import Middleware as StarletteMiddleware
 import healthcheck
 import server as shopping
 from checkout import CHECKOUT, Refused, check_checkout, check_personal
-from server import build, is_rockauto, plain, shortened, with_skills
+from server import build, is_rockauto, plain, shortened, when_to_use, with_skills
 from sources import SOURCES, enabled, exposed
 
 EXPECTED = {
@@ -1135,9 +1135,9 @@ def skills(tmp_path):
     folder = tmp_path / "skills" / "find-things"
     (folder / "references").mkdir(parents=True)
     (folder / "SKILL.md").write_text(
-        "---\nname: find-things\ndescription: Finds things.\n---\nLook.\n"
+        "---\nname: find-things\ndescription: Finds things. Quickly. Use when something is lost.\n---\nLook.\n"
     )
-    (folder / "references" / "shops.md").write_text("A shop.\n")
+    (folder / "references" / "shops.md").write_text("A shop für all.\n")
     (tmp_path / "secret.md").write_text("outside")
     return str(tmp_path / "skills")
 
@@ -1145,7 +1145,7 @@ def skills(tmp_path):
 async def test_skills_are_served_beside_the_tools(remotes, skills):
     server = with_skills(build(enabled(""), remotes), skills)
     async with Client(server, extensions=[SkillsClientExtension()]) as client:
-        assert {tool.name for tool in await client.list_tools()} == EXPECTED
+        assert {tool.name for tool in await client.list_tools()} == EXPECTED | {"read_skill"}
         assert [skill.uri for skill in await client.list_skills()] == [
             "skill://find-things/SKILL.md"
         ]
@@ -1173,6 +1173,84 @@ async def test_skills_open_nothing_else(remotes, calls, skills):
                 "shop_create_checkout", {"checkout": {"buyer": {"email": "a@example.com"}}}
             )
     assert calls == []
+
+
+async def test_read_skill_returns_the_files_of_a_skill(skills):
+    async with Client(with_skills(build(["guns"]), skills), mode="legacy") as client:
+        for arguments, text in (
+            ({"skill": "find-things"}, (Path(skills) / "find-things/SKILL.md").read_text()),
+            ({"skill": "find-things", "file": "references/shops.md"}, "A shop für all.\n"),
+        ):
+            result = await client.call_tool("read_skill", arguments)
+            assert [block.text for block in result.content] == [text]
+            assert result.structured_content is None
+        tool = next(tool for tool in await client.list_tools() if tool.name == "read_skill")
+        assert tool.annotations.model_dump(by_alias=True)["readOnlyHint"] is True
+        assert tool.description.endswith(
+            "\n- find-things: Finds things. Use when something is lost."
+        )
+        assert "before the first search" in tool.description
+        assert "read_skill" in client.initialize_result.instructions
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "../../secret.md", "../secret.md", "references/../SKILL.md", "./SKILL.md", "/etc/passwd",
+        "%2e%2e/%2e%2e/secret.md", "..\\..\\secret.md", "SKILL.md\0", "", ".", "references",
+        "skill://find-things/SKILL.md", "_manifest", "linked.md", ".env", "late.md", "{outside}",
+    ],
+)  # fmt: skip
+async def test_read_skill_returns_nothing_else(skills, tmp_path, file):
+    server = with_skills(build(["guns"]), skills)
+    # What appears after the start is not served either.
+    for name in (".env", "late.md"):
+        (Path(skills) / "find-things" / name).write_text("outside")
+    (Path(skills) / "find-things" / "linked.md").symlink_to(tmp_path / "secret.md")
+    file = file.replace("{outside}", str(tmp_path / "secret.md"))
+    async with Client(server) as client:
+        with pytest.raises(ToolError) as error:
+            await client.call_tool("read_skill", {"skill": "find-things", "file": file})
+        assert str(error.value) == (
+            "No such file. The files of find-things are: SKILL.md, references/shops.md"
+        )
+
+
+@pytest.mark.parametrize(
+    "skill", ["..", ".", "", "/", "find-things/references", "../skills/find-things"]
+)
+async def test_read_skill_knows_only_the_served_skills(skills, skill):
+    async with Client(with_skills(build(["guns"]), skills)) as client:
+        for file in ("SKILL.md", "secret.md", "shops.md"):
+            with pytest.raises(ToolError, match="^No such skill. The skills are: find-things$"):
+                await client.call_tool("read_skill", {"skill": skill, "file": file})
+
+
+async def test_read_skill_is_guarded(skills):
+    async with Client(with_skills(build(["guns"]), skills)) as client:
+        result = await client.session.call_tool(
+            "read_skill",
+            {"skill": "find-things"},
+            input_responses={"card": mcp_types.ElicitResult(action="accept", content={})},
+            allow_input_required=True,
+        )
+        assert result.is_error and "refused" in result.content[0].text
+
+
+async def test_without_skills_there_is_no_read_skill():
+    async with Client(with_skills(build(["guns"]), None), mode="legacy") as client:
+        assert {tool.name for tool in await client.list_tools()} == exposed(["guns"])
+        assert client.initialize_result.instructions == shopping.INSTRUCTIONS
+        with pytest.raises(ToolError, match="Unknown tool"):
+            await client.call_tool("read_skill", {"skill": "find-things"})
+
+
+def test_a_long_skill_description_is_cut():
+    text = when_to_use(
+        "Shop for " + "many " * 90 + "parts. Checks fit. Use whenever a part is needed. More."
+    )
+    assert text.startswith("Shop for many") and text.endswith(" ... Use whenever a part is needed.")
+    assert len(text) < 160 and when_to_use("Finds things") == "Finds things"
 
 
 def test_skills_directory_is_optional_but_must_exist(tmp_path):
