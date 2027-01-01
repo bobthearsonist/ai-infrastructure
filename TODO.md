@@ -32,11 +32,20 @@ Major proposed changes with detailed plan docs in `docs/`. Each plan has an expl
 
 ---
 
+## Operations
+
+- [ ] Create an `ai-infrastructure` skill (in `~/AI/skills/` or in this repo) that documents all services, ports, startup commands, and dependencies so AI agents know what infrastructure is available when setting up machines or debugging connectivity issues.
+- [ ] Fix langfuse-prompts MCP backend - Langfuse stack (:3101) not running; agentgateway fails to initialize when this upstream is unreachable. Need to either ensure langfuse starts with the gateway or handle gracefully.
+- [ ] Fix obsidian MCP backend - Obsidian semantic plugin (:3001) not running; same issue as langfuse. Need to either auto-start or make the gateway tolerant of missing optional backends.
+- [ ] Evaluate using agentgateway's native TLS instead of nginx-proxy for HTTPS termination
+- [ ] Configure Playwright MCP with CDP proxy (nginx-proxy on 9223 needed for browser-use MCPs to connect to host Chrome)
+- [ ] Recreate remaining containers with Watchtower labels (agentgateway, playwright, qdrant, observability stack) — labels added to compose files but containers need `docker compose up -d --force-recreate` to pick them up
+
+---
+
 ## Smaller Cleanups
 
 - [ ] Remove obsolete `version: '3.9'` field from `mcps/playwright/docker-compose.yml`. Compose warns: *"the attribute `version` is obsolete, it will be ignored, please remove it to avoid potential confusion"*. Check other compose files for the same.
-
-- [ ] Consider migrating older operational TODOs from `README.md` (langfuse-prompts MCP, obsidian MCP, Watchtower labels, agentgateway TLS) into this file so there's a single source of truth. Currently split across both.
 
 ---
 
@@ -54,6 +63,5 @@ For context on recent architectural decisions and their evidence base:
 
 ## See Also
 
-- `README.md` — older operational TODOs not yet consolidated here.
 - `docs/` — full plan docs and architecture notes.
 - Memory: `reference_mcp_router_architecture`, `reference_mcp_proxy_zombie_bug` — empirical learnings cited by the plans above.

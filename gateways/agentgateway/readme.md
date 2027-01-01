@@ -17,6 +17,19 @@ Image: `ghcr.io/agentgateway/agentgateway:latest` (watchtower-enabled). Lazy ini
 | Metrics (Prometheus) | `localhost:15020`          | —                      |
 | CDP proxy            | containers → host:9222     | `localhost:9223`       |
 
+## Connecting a client
+
+No client uses this gateway; they all go through [mcpx](../../mcps/mcpx/readme.md). To try it, start the stack and bridge stdio to HTTP with `mcp-remote`. The `x-client-id` header names the client in the metrics.
+
+```json
+{
+  "command": "npx",
+  "args": ["--prefer-online", "-y", "mcp-remote", "http://localhost:3847/mcp", "--header", "x-client-id: your-client-name"]
+}
+```
+
+Claude Desktop on Windows needs `npx.cmd` instead of `npx`.
+
 ## Backends (config.yaml)
 
 All targets live inside one `backends[0].mcp.targets` array (single block — see operational notes).
