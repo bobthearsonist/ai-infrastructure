@@ -1237,8 +1237,10 @@ async def test_read_skill_is_guarded(skills):
         assert result.is_error and "refused" in result.content[0].text
 
 
-async def test_without_skills_there_is_no_read_skill():
-    async with Client(with_skills(build(["guns"]), None), mode="legacy") as client:
+@pytest.mark.parametrize("empty", [False, True])
+async def test_without_skills_there_is_no_read_skill(tmp_path, empty):
+    server = with_skills(build(["guns"]), str(tmp_path) if empty else None)
+    async with Client(server, mode="legacy") as client:
         assert {tool.name for tool in await client.list_tools()} == exposed(["guns"])
         assert client.initialize_result.instructions == shopping.INSTRUCTIONS
         with pytest.raises(ToolError, match="Unknown tool"):

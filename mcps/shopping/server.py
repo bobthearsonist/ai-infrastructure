@@ -332,9 +332,12 @@ def with_skills(server: FastMCP, directory: str | None) -> FastMCP:
             raise SystemExit(f"SKILLS_DIR has a dotfile or symlink, remove it: {path}")
     provider = SkillsDirectoryProvider(Path(directory))  # refuses an invalid skill
     folders = sorted(path.parent for path in Path(directory).glob("*/SKILL.md"))
-    # On the inner server, so Guard checks its calls too.
-    add_read_skill(server, [Skill.from_directory(folder) for folder in folders])
-    outer = FastMCP(server.name, instructions=INSTRUCTIONS + SKILL_INSTRUCTIONS)
+    instructions = INSTRUCTIONS
+    if folders:
+        # On the inner server, so Guard checks its calls too.
+        add_read_skill(server, [Skill.from_directory(folder) for folder in folders])
+        instructions += SKILL_INSTRUCTIONS
+    outer = FastMCP(server.name, instructions=instructions)
     outer.mount(server)
     outer.add_provider(provider)
     return outer
