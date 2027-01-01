@@ -2,7 +2,8 @@
 
 A tool is exposed only if it is named here. Tools a source adds later stay hidden, and calls
 to them are refused, until someone lists them. Never list a tool that pays, approves spending,
-reads an account or orders, or posts anything public.
+reads an account or orders, or posts anything public. The one tool from elsewhere is read_skill,
+which server.py adds when it serves skills.
 
 Standard library only: the health check imports this file every time it runs.
 """
