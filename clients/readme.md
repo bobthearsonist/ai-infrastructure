@@ -134,7 +134,7 @@ Claude Desktop's entry:
 
 Muse Code uses the same bridge with its own consumer tag, `"args": ["muse"]`, which selects the `muse` consumer in `mcps/mcpx/app.yaml`.
 
-The bridge reads `AUTH_KEY` from `mcps/mcpx/secrets/mcpx-auth.env`, writes it to `~/.config/mcpx/mcpx-auth.headers` (mode 0600) and passes that file with `--header-file`. The bridge takes Node 20.11.1 from nvm (`nvm install 20.11.1`). On a Mac it stops at once without nvm or without that version. Elsewhere, a computer without nvm uses its own Node. Never pass the key with `--header`: process arguments are readable by every local user through `ps`, and `mcp-remote` does not expand `${VAR}` in `--header` values.
+The bridge reads `AUTH_KEY` from `mcps/mcpx/secrets/mcpx-auth.env`, writes it to `~/.config/mcpx/mcpx-auth.headers` (mode 0600) and passes that file with `--header-file`. It takes Node 20.11.1 from nvm, and stops at once when nvm lacks that version (`nvm install 20.11.1`). Without nvm it stops on a Mac, and uses the computer's own Node elsewhere. Never pass the key with `--header`: process arguments are readable by every local user through `ps`, and `mcp-remote` does not expand `${VAR}` in `--header` values.
 
 `mcp-remote` gives up after two reconnect attempts, so after an mcpx restart Claude Desktop has no mcpx tools until it is quit and reopened.
 
