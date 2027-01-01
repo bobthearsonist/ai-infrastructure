@@ -1,6 +1,7 @@
 # AI Infrastructure
 
-**One address on your machine for every tool your AI clients use.** A gateway, mcpx, puts MCP servers for notes, code
+**One address on your machine for every tool your AI clients use.** A gateway, mcpx, puts MCP
+(Model Context Protocol) servers for notes, code
 search, memory, browsers, calendar and home automation behind one port with one key, and shows each client only the
 tools it should have. The services run in Docker on your own computer. What the clients themselves load, such as skills
 and instructions, comes from the [`ai`](https://github.com/bobthearsonist/ai) repository.
@@ -42,6 +43,9 @@ what runs on a machine.
 | [agentgateway](gateways/agentgateway/readme.md) | Linux Foundation MCP gateway — stateless SSE, CORS, OTLP traces. No client uses it | ⬚ Available |
 
 ### MCP Servers
+
+*Standalone* servers have a container of their own. *stdio* servers run inside the gateway's stack. A *host bridge* runs on
+the Mac itself, without Docker: [why](docs/architecture.md#bridges-on-the-host).
 
 | MCP | Type | Description | Status |
 | --- | ---- | ----------- | ------ |
@@ -96,6 +100,9 @@ Needs Docker. Run each block from the root of this repository.
    mkdir -p secrets
    (umask 077; echo "AUTH_KEY=$(openssl rand -hex 32)" > secrets/mcpx-auth.env)
    touch ../stdio-proxy/.env     # secrets of the stdio servers, such as HA_TOKEN
+   mkdir -p certs/tls            # nginx doesn't start without a certificate
+   openssl req -x509 -nodes -days 365 -newkey rsa:2048 -subj "/CN=localhost" \
+     -keyout certs/tls/key.pem -out certs/tls/cert.pem
    ```
 
 3. Start it. The check prints `401`: the gateway is up and asks for the key.
@@ -118,7 +125,7 @@ On Windows, read [Windows setup](docs/windows-setup.md) first.
 
 1. Update the checkout: `git fetch`, then `git merge --ff-only origin/main`. If Git refuses because of uncommitted edits, find out whose they are. Don't stash or discard them.
 2. Find the changed stacks: compare the changed folders with `docker compose ls`, which lists the files that each running stack loads.
-3. Recreate each one from its folder with `docker compose up -d --build`, and the same `-f` files that `docker compose ls` lists. For a host bridge, use its `manage.sh`.
+3. Recreate each one from its folder with `docker compose up -d --build --remove-orphans`, and the same `-f` files that `docker compose ls` lists. For a host bridge, use its `manage.sh`.
 4. Restart a container whose mounted config file changed, because `up` doesn't notice that. For the gateway, that is `mcpx` after a change to `mcp.json` or `app.yaml`, and `mcpx-ssl-proxy` after one to `nginx.conf`.
 5. Restart `mcpx` if the readme of the changed service asks for it. This cuts off every client for a moment, so do it once and last.
 6. Check with a real request, such as a tool call from a client. A running container isn't proof.

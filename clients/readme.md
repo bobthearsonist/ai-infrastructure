@@ -9,9 +9,9 @@ Instructions, skills, agents, plugins and permission rules come from the `ai` re
 graph TB
   http["Claude Code, Copilot CLI,<br/>VS Code, OpenCode, Goose"]:::outside
   desktop["Claude Desktop,<br/>Muse Code"]:::outside
-  area["Area agents, inside<br/>one of the clients"]:::outside
+  area["Area agents:<br/>agents for one area, such<br/>as the home"]:::outside
   bridge["mcpx-bridge<br/>reads the key from its file"]:::ours
-  gateway["mcpx, port 9000"]:::ours
+  gateway["The gateway, port 9000<br/>checks the key"]:::ours
   tools["The tools that app.yaml<br/>allows for the tag"]:::ours
   http -->|"HTTP, with the key<br/>and the client's tag"| gateway
   desktop -->|"start it with<br/>the client's tag"| bridge
@@ -40,11 +40,9 @@ Each client documents where it reads MCP servers and in what format, and those d
 
 ## Connection Patterns
 
-There are two ways clients connect to MCP servers:
+### Through the gateway
 
-### 1. Via gateway (centralized)
-
-All MCPs behind a single endpoint with auth, RBAC, and metrics. The gateway in use is [mcpx](../mcps/mcpx/readme.md); [agentgateway](../gateways/agentgateway/readme.md) also exists, but no client uses it.
+This is how every client connects. The gateway in use is [mcpx](../mcps/mcpx/readme.md); [agentgateway](../gateways/agentgateway/readme.md) also exists, but no client uses it.
 
 **Endpoint:** `http://127.0.0.1:9000/mcp` (or `https://localhost:9443/mcp` for TLS). Every request needs a consumer tag and the API key, as in the native entries below. Prefer those.
 
@@ -97,18 +95,19 @@ Remote HTTPS MCP servers (e.g. a local Work instance's `https://<host>/<instance
 Goose's `streamable_http` extension type sends custom headers and expands `${VAR}` in header values from `env_keys`, resolved from the environment first and then Goose's keychain secret store. Entry in `~/.config/goose/config.yaml`:
 
 ```yaml
-mcpx:
-  enabled: true
-  type: streamable_http
-  name: mcpx
-  uri: http://127.0.0.1:9000/mcp
-  headers:
-    x-lunar-consumer-tag: goose
-    x-lunar-api-key: ${MCPX_API_KEY}
-  envs: {}
-  env_keys:
-  - MCPX_API_KEY
-  timeout: 600
+extensions:
+  mcpx:
+    enabled: true
+    type: streamable_http
+    name: mcpx
+    uri: http://127.0.0.1:9000/mcp
+    headers:
+      x-lunar-consumer-tag: goose
+      x-lunar-api-key: ${MCPX_API_KEY}
+    envs: {}
+    env_keys:
+    - MCPX_API_KEY
+    timeout: 600
 ```
 
 Store the key once in Goose Desktop (Extensions > mcpx > Edit, environment variable `MCPX_API_KEY`) or through `goose configure`. Goose 1.61 has no non-interactive `set-secret` command. Apps launched from the Dock do not see shell environment variables, so the keychain entry is what Goose Desktop uses.
@@ -135,7 +134,7 @@ Claude Desktop's entry:
 
 Muse Code uses the same bridge with its own consumer tag, `"args": ["muse"]`, which selects the `muse` consumer in `mcps/mcpx/app.yaml`.
 
-The bridge reads `AUTH_KEY` from `mcps/mcpx/secrets/mcpx-auth.env`, writes it to `~/.config/mcpx/mcpx-auth.headers` (mode 0600) and passes that file with `--header-file`. Never pass the key with `--header`: process arguments are readable by every local user through `ps`, and `mcp-remote` does not expand `${VAR}` in `--header` values.
+The bridge reads `AUTH_KEY` from `mcps/mcpx/secrets/mcpx-auth.env`, writes it to `~/.config/mcpx/mcpx-auth.headers` (mode 0600) and passes that file with `--header-file`. Where nvm is installed, it needs Node 20.11.1 there (`nvm install 20.11.1`), or it stops at once. Never pass the key with `--header`: process arguments are readable by every local user through `ps`, and `mcp-remote` does not expand `${VAR}` in `--header` values.
 
 `mcp-remote` gives up after two reconnect attempts, so after an mcpx restart Claude Desktop has no mcpx tools until it is quit and reopened.
 
@@ -152,7 +151,7 @@ On a machine that runs area agents:
 
 #### Rotating the mcpx key
 
-The key has copies in `mcps/mcpx/secrets/mcpx-auth.env` (read by mcpx, nginx and the bridge), `~/.claude.json`, `~/.copilot/mcp-config.json`, `~/.config/opencode/opencode.json`, VS Code's and VS Code Insiders' `User/mcp.json`, Goose's keychain entry and Keeper. A machine may run its own key instead of Keeper's; the stack is loopback-only, so the key only has to match that machine's clients. After changing the env file, recreate the containers:
+The key has copies in `mcps/mcpx/secrets/mcpx-auth.env` (read by mcpx, nginx and the bridge), `~/.claude.json`, `~/.copilot/mcp-config.json`, `~/.config/opencode/opencode.json`, VS Code's and VS Code Insiders' `User/mcp.json`, Goose's keychain entry and the password manager, if you keep it there. A machine may run its own key; the stack is loopback-only, so the key only has to match that machine's clients. After changing the env file, recreate the containers:
 
 ```bash
 docker compose -f mcps/mcpx/docker-compose.yml up -d --force-recreate --no-deps mcpx nginx-ssl
@@ -160,26 +159,11 @@ docker compose -f mcps/mcpx/docker-compose.yml up -d --force-recreate --no-deps 
 
 Then reconnect every client (`/mcp` in Claude Code, a full quit and reopen of Claude Desktop).
 
-### 2. Direct SSE (per-MCP)
+### Directly to one server
 
-Clients connect directly to individual MCP SSE endpoints. Used for MCPs that expose their own SSE server (e.g., qdrant-mcp on `:7020`).
-
-```json
-{
-  "command": "npx",
-  "args": ["--prefer-online", "-y", "mcp-remote", "http://localhost:7020/servers/qdrant-notes-work/sse"]
-}
-```
-
-OpenCode supports SSE natively without `mcp-remote`:
-
-```json
-{
-  "type": "remote",
-  "url": "http://localhost:7020/servers/qdrant-notes-work/sse",
-  "enabled": true
-}
-```
+To test one server without the gateway, connect to its own address from [Ports](../docs/ports.md), such as
+`http://127.0.0.1:7020/servers/qdrant-notes-work/sse`. OpenCode takes it as `"type": "remote"`. Don't leave such an entry in
+place: it passes by the key and the tool lists.
 
 ## LLM Proxy (Context Lens)
 

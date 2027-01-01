@@ -22,8 +22,8 @@ graph TB
   nginx -->|"calls with a valid key"| mcpx
   mcpx -->|"HTTP or SSE"| stdio
   mcpx -->|"HTTP or SSE"| shared
-  mcpx -->|"HTTP or SSE, through the host"| apart
-  mcpx -->|"HTTP or SSE, through the host"| host
+  mcpx -->|"HTTP or SSE"| apart
+  mcpx -->|"HTTP or SSE"| host
   shared -->|"searches"| qdrant
   files -->|"changes"| watchers
   watchers -->|"index entries"| qdrant
@@ -33,7 +33,10 @@ graph TB
 
 *D1. What runs, and what each part talks to. Blue is this repository, grey is outside it.*
 
-nginx, mcpx and stdio-proxy are one stack, in `mcps/mcpx/`. Left out, because no tool call passes through them: [Context Lens](../platform/context-lens/README.md), which records
+nginx, mcpx and stdio-proxy are one stack, in `mcps/mcpx/`. mcpx reaches some servers by their name on `ai-shared`, and
+the others through the host: `mcp.json` has each address.
+
+ Left out, because no tool call passes through them: [Context Lens](../platform/context-lens/README.md), which records
 what clients send to the model, [monitoring](../platform/observability/readme.md), and
 [image updates](../platform/watchtower/readme.md). [agentgateway](../gateways/agentgateway/readme.md) could take the
 place of the mcpx stack, and no client uses it.

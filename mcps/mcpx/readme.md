@@ -6,7 +6,7 @@ MCP gateway by [Lunar.dev](https://docs.lunar.dev/mcpx/architecture). Single ent
 
 ## Status
 
-Image: `us-central1-docker.pkg.dev/prj-common-442813/mcpx/mcpx:latest` (0.4.x line; identity mode `personal`). Surfaces 136 tools across 10 backends as of last verification.
+Image: `us-central1-docker.pkg.dev/prj-common-442813/mcpx/mcpx:latest` (0.4.x line; identity mode `personal`).
 
 ## Endpoints
 
@@ -86,11 +86,11 @@ which its tools fail with `-32602` until mcpx is bounced
 | devops             | all consumers    | azure-devops (not configured) |
 | diagrams           | all consumers    | mermaid (not configured)      |
 | homelab            | all consumers    | hass-mcp                      |
-| browser            | all but copilot-cli, goose | playwright          |
+| browser            | all but copilot-cli, muse, goose | playwright          |
 | browser-personal   | claude-code, claude-desktop, copilot-cli, muse, opencode, goose | playwright-personal (22 tools) |
 | browser-chrome     | claude-code, claude-desktop, copilot-cli, muse, opencode, goose | playwright-chrome (22 tools) |
 | creative           | all but goose    | photoshop                     |
-| code-quality       | all but copilot-cli | sonarqube                  |
+| code-quality       | all but copilot-cli, muse | sonarqube                  |
 | personal-finance   | claude-code, claude-desktop, copilot-cli, muse, opencode | monarch-money (27 read tools), amazon-orders (11 read tools) |
 | calendar           | claude-code, claude-desktop, copilot-cli, muse, opencode | fantastical                   |
 | paperless-read     | claude-code, claude-desktop, copilot-cli, muse, opencode | paperless (15 read tools) |
@@ -117,8 +117,8 @@ It posts as the workspace's bot, so it goes only to the coding-agent consumers
 
 Each consumer is selected by the client's `x-lunar-consumer-tag` header; see
 [clients/](../../clients/readme.md) for each client's entry. `muse` is Muse Code,
-connected through `clients/claude-desktop/mcpx-bridge` (`mcpx-bridge muse`). Its
-list is `copilot-cli`'s plus `slack-agent-comms`.
+connected through `clients/claude-desktop/mcpx-bridge` (`mcpx-bridge muse`). It
+has the same list as `copilot-cli`.
 
 The `area-<name>` profiles are for agents that own one area, not for clients.
 The agent's own file opens a second connection through `mcpx-bridge` with that
@@ -154,7 +154,7 @@ approve spending, so mcpx's list is a second layer. A tool has to be added in bo
 | `mcp.json`           | Backends to connect to. Bind-mounted; restart mcpx after edits.               |
 | `app.yaml`           | Tool groups + per-consumer `allow` lists. Bind-mounted; restart mcpx.         |
 | `docker-compose.yml` | Orchestration. `include:`s `mcps/stdio-proxy/docker-compose.yml`.             |
-| `nginx.conf`         | HTTPS termination via sidecar (only if you actually serve TLS).               |
+| `nginx.conf`         | The guard in front of mcpx on ports 9000 and 9443: host, origin and key.      |
 | `app.<machine>.yaml` | This machine's own copy of `app.yaml`, gitignored and selected with `APP_CONFIG`. |
 | `.env`               | Optional `MCP_CONFIG`, `APP_CONFIG`, `CUSTOM_CA_CERT` overrides.              |
 
@@ -245,9 +245,10 @@ While it is on, any caller that can reach nginx, including a container via `host
 
 **The key.** It lives in `secrets/mcpx-auth.env` (gitignored), with Keeper's `homelab` folder as the source of truth ("mcpx gateway API key"). It reaches nginx through `nginx-templates/`, which the stock image renders at start. The file is mounted at `/run/secrets/mcpx-auth.env` and loaded by `env-file-entrypoint.sh`, which exports its lines and then execs the image's own entrypoint, so the key is not in `docker inspect` or `docker compose config`. The stdio-proxy in this stack loads `../stdio-proxy/.env` (`HA_TOKEN` and the like) the same way. The wrapper exits if the file is missing or unreadable. If `AUTH_KEY` or `MCPX_DASHBOARD_ORIGIN` is empty, nginx refuses to start rather than letting everything through. Consumer tags (`x-lunar-consumer-tag`) are client-supplied labels: any key holder can claim any consumer.
 
-## HTTPS (optional)
+## Certificate
 
-The `nginx-ssl` sidecar terminates TLS on `:9443` / `:5443`. Needs certs at `./certs/tls/{cert,key}.pem`:
+`nginx-ssl` serves HTTPS on `:9443` besides plain HTTP on `:9000`. **It doesn't start without a certificate,** also when
+every client uses port 9000. A self-signed one will do:
 
 ```bash
 mkdir -p certs/tls
