@@ -27,11 +27,11 @@ There are two ways clients connect to MCP servers:
 
 ### 1. Via gateway (centralized)
 
-All MCPs behind a single endpoint with auth, RBAC, and metrics. Either [agentgateway](../gateways/agentgateway/readme.md) or [mcpx](../mcps/mcpx/) can serve as the gateway.
+All MCPs behind a single endpoint with auth, RBAC, and metrics. The gateway in use is [mcpx](../mcps/mcpx/readme.md); [agentgateway](../gateways/agentgateway/readme.md) also exists, but no client uses it.
 
-**Endpoint:** `http://localhost:3847/mcp` (or `https://localhost:3443/mcp` for TLS)
+**Endpoint:** `http://127.0.0.1:9000/mcp` (or `https://localhost:9443/mcp` for TLS). Every request needs a consumer tag and the API key, as in the native entries below. Prefer those.
 
-Clients use `mcp-remote` to bridge stdio to HTTP:
+For agentgateway (`http://localhost:3847/mcp`), clients can bridge stdio to HTTP with `mcp-remote`:
 
 ```json
 {

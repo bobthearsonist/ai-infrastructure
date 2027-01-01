@@ -2,6 +2,9 @@
 
 [Watchtower](https://containrrr.dev/watchtower/) monitors running containers and automatically pulls + restarts them when a new image is available.
 
+This covers containers on the Mac only. The NAS does not use Watchtower: its updates arrive as
+Renovate pull requests in `nas-provisioning`.
+
 ## Configuration
 
 - **Opt-in only**: `WATCHTOWER_LABEL_ENABLE=true` — only containers with the label `com.centurylinklabs.watchtower.enable=true` get updated
@@ -13,9 +16,7 @@
 
 | Container | Compose Location | Image |
 |---|---|---|
-| mcpx | `mcps/mcpx/` | `us-central1-docker.pkg.dev/.../mcpx:latest` |
 | agentgateway | `gateways/agentgateway/` | `ghcr.io/agentgateway/agentgateway:latest` |
-| mcp_playwright | `mcps/playwright/` | `mcr.microsoft.com/playwright/mcp:latest` |
 | qdrant | `mcps/qdrant-mcp/` | `qdrant/qdrant:latest` |
 | otel-collector | `platform/observability/` | `otel/opentelemetry-collector-contrib:latest` |
 | jaeger | `platform/observability/` | `jaegertracing/all-in-one:latest` |
@@ -24,6 +25,8 @@
 
 ### Not monitored (by design)
 
+- **mcpx** — labelled `enable=false`: a restart drops every client's MCP tools
+- **playwright** — no label, see [its readme](../../mcps/playwright/readme.md)
 - **Locally-built services** (qdrant-mcp, indexers, stdio-proxy, nginx proxies) — no remote image to pull
 - **Docker-in-Docker spawned containers** (hass-mcp, browser-use) — ephemeral, managed by their proxy
 - **Databases** (postgres, redis, clickhouse in langfuse) — schema migrations need manual control
