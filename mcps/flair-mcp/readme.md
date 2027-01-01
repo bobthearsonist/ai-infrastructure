@@ -69,7 +69,7 @@ this container needs none, because the server is stateless.
 
 ### Updates (Renovate)
 
-`renovate.json` at the repo root covers this folder only. Renovate watches three pins in the
+Under `renovate.json` at the repo root, Renovate watches three pins in this folder's
 `Dockerfile` and opens pull requests; nothing is built or deployed until you rebuild by hand.
 
 | Pin | How it is tracked | PR |
