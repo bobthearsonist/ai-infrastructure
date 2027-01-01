@@ -107,6 +107,11 @@ the default, serves none. Skills are read at start, and an invalid one stops the
 dotfile or symlink, because every file in a skill folder is served. A gateway
 must pass the extension: agentgateway does from 1.8, and mcpx doesn't.
 
+With `SKILLS_DIR` set there is one more tool, `read_skill`, for apps that only call tools, such as
+Muse. It returns one file of one skill as text and finds it by name among the files read at start, so
+it can't return anything else. Its description lists the skills and when to use each. A gateway's
+rules for skill resources don't cover it: it returns the files of every folder in `SKILLS_DIR`.
+
 ## Check it
 
 The health check makes a real `tools/list` request, because a dead source only makes its own
