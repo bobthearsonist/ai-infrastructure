@@ -51,20 +51,22 @@ package "MCP Gateway layer" as gateways #DCEDC8 {
     [sequential-thinking] as stdio_seq #FFECB3
     [azure-devops\n(mcpx only)] as stdio_azdo #FFECB3
     [psmcp / Photoshop\n(mcpx only, per-machine)] as stdio_psmcp #FFECB3
+    [hass-mcp\n(mcpx only)] as stdio_hass #FFECB3
   }
   component "mcp-status\n(health poller, per gateway)" as mcp_status #BCAAA4
 }
 
 ' === Shared MCPs (ai-shared network) — each box = 1 standalone container ===
-package "Shared MCPs (ai-shared)" as shared_mcps #FFF3E0 {
+package "Standalone MCPs (most on ai-shared)" as shared_mcps #FFF3E0 {
   [context7\n:7008] as context7 #FFCC80
   [memory\n:7040 (singleton)] as memory #FFCC80
-  [kapture-server\n:61822 (WebSocket)] as kapture #FFCC80
+  [kapture-server\n:61822 (WebSocket)] as kapture #FFE0B2
   [hass-mcp\n:7010] as hass_mcp #FFE0B2
-  [playwright\n:7007] as playwright #FFE0B2
-  [browser-use\n:7011] as browser_use #FFE0B2
+  [playwright\n:7007] as playwright #FFCC80
+  [browser-use\n:7011] as browser_use #FFCC80
   [browsermcp\n:7009 (distinct from browser-use)] as browsermcp #FFE0B2
-  [adb-proxy\n:3927 → :3001 (WS)\nPhotoshop UXP bridge, not an MCP endpoint] as adb_proxy #FFE0B2
+  [adb-proxy\n:3927 → :3001 (WS)\nPhotoshop UXP bridge, not an MCP endpoint] as adb_proxy #FFCC80
+  [shopping, flair-mcp, slack-mcp,\npaperless, neko, monarch-money\n(see MCP Servers below)] as more_mcps #FFCC80
 }
 
 ' === Host bridges — launchd LaunchAgents, NOT containers, NOT on ai-shared ===
@@ -75,6 +77,7 @@ package "Shared MCPs (ai-shared)" as shared_mcps #FFF3E0 {
 package "Host bridges (launchd — this Mac only)" as host_bridges #FFF9C4 {
   [fantastical\n127.0.0.1:7013 (mcp-proxy, stateless)\nhelper needs GUI-session TCC] as fantastical #FFF59D
   [amazon-orders\n:7014 (supergateway)\nbrowser sign-in needs a display;\nsession jar in ~/.config] as amazon_orders #FFF59D
+  [playwright-chrome\n127.0.0.1:7017\nyour everyday Chrome] as playwright_chrome #FFF59D
 }
 
 ' === Code Intelligence — codebase + knowledge indexing (two complementary kinds) ===
@@ -82,9 +85,9 @@ package "Code Intelligence" as code_intel #ECEFF1 {
   package "qdrant stack (ai-shared)\n<b>semantic — vector RAG</b>" as qdrant_stack #FFF3E0 {
     component "qdrant-mcp\n:7020 (mcp-proxy)\n4 named servers · 8 tools" as qdrant_mcp #FFCC80
     component "qdrant (vector DB)\n:6333 (HTTP) · :6334 (gRPC)\n""code-work__jina"" · ""code-public__jina""\n""notes-work"" · ""notes-personal""" as qdrant #CE93D8
-    component "obsidian-watcher\n(sidecar, :cpu image)" as obs_watcher #FFE0B2
+    component "obsidian-watcher\n(sidecar, :cpu image)" as obs_watcher #FFCC80
     component "repo-watcher-work\n(sidecar, image per INDEXER_ACCEL)" as repo_watcher_work #FFE0B2
-    component "repo-watcher-public\n(sidecar, image per INDEXER_ACCEL)" as repo_watcher_public #FFE0B2
+    component "repo-watcher-public\n(sidecar, image per INDEXER_ACCEL)" as repo_watcher_public #FFCC80
   }
   component "<b>Graphify MCP container</b>\nServes the index over Streamable HTTP\nOptional; outside the Compose stack" as graphify_mcp #FFE0B2
 }
@@ -143,6 +146,7 @@ mcp_status --> stdio_proxy : poll /status
 gateways --> context7   : SSE (ai-shared)
 gateways --> memory     : SSE
 gateways --> qdrant_mcp : SSE (semantic search)
+gateways --> more_mcps
 
 ' Host bridges: reached back out of Docker, not over ai-shared. mcpx filters
 ' these per-tool at its toolGroup; agentgateway cannot, so it sees every tool.
@@ -190,13 +194,15 @@ endlegend
 @enduml
 ```
 
-## Current Status
+## What Runs
+
+Each service has its status in one place, under [Components](#components). *Running* services belong to the usual setup, and *available* ones start only when you start them. `docker compose ls` shows what runs on a machine.
 
 ### Compose Stacks
 
 Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy include it from the shared template (`mcps/stdio-proxy/`) — each gets its own instance on a private network to avoid DNS collisions.
 
-**agentgateway** (`gateways/agentgateway/`) — Linux Foundation MCP gateway — not used by clients: they all go through mcpx.
+**agentgateway** (`gateways/agentgateway/`) — Linux Foundation MCP gateway. No client uses it, so it stays stopped.
 
 | Service | What it does | Host Ports |
 | ------- | ------------ | ---------- |
@@ -205,7 +211,7 @@ Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy 
 | stdio-proxy | Bridges stdio MCPs: **sequential-thinking** (default `servers.json`). No per-server overlays included by this stack. | (internal :7030) |
 | mcp-status | Polls stdio-proxy /status every 30s, logs per-MCP health | — |
 
-**mcpx** (`mcps/mcpx/`) — Lunar.dev MCP gateway with tool groups and per-client access control — ✅ **running; this is the live gateway.** Added 2026-06-16. Before that, clients connected to backing MCPs (including qdrant-mcp on :7020) directly.
+**mcpx** (`mcps/mcpx/`) — Lunar.dev MCP gateway with tool groups and per-client access control. **Every client goes through it.**
 
 | Service | What it does | Host Ports |
 | ------- | ------------ | ---------- |
@@ -213,8 +219,6 @@ Each stack is a self-contained `docker compose` unit. Stacks with a stdio-proxy 
 | nginx-ssl | TLS termination for mcpx; proxies `/mcp` and `/sse` on :9443; serves Control Plane on :5443; proxies CDP on :9222 → host :9222 | :9443 (HTTPS MCP), :5443 (HTTPS UI), :9222 (CDP) |
 | stdio-proxy | Bridges stdio MCPs: **sequential-thinking** + **azure-devops** (azure-devops added via the per-server overlay `mcps/azure-devops/docker-compose.yml` that mcpx's compose includes, which mounts `~/.azure` into the proxy) | (internal :7030) |
 | mcp-status | Polls stdio-proxy /status every 30s, logs per-MCP health | — |
-
-> **Note on Kapture WebSocket (:61822):** previously proxied through `nginx-ssl`, now served by the standalone `kapture-server` container (`mcps/kapture/docker-compose.yml`). The `nginx-ssl` block above no longer publishes it.
 
 **context-lens** (`platform/context-lens/`) — LLM API traffic interception and context window analysis
 
@@ -237,19 +241,9 @@ Three independent watchers, one per corpus — nothing coordinates them, and eac
 lockfile in its own container layer, so one lane can freeze silently while the others keep
 working. Details: [`mcps/qdrant-mcp/README.md`](mcps/qdrant-mcp/README.md).
 
-### Shared MCPs (ai-shared network)
+### Standalone MCPs
 
-These run as standalone containers (each has its own `mcps/<name>/docker-compose.yml`), reachable by both gateways over the `ai-shared` network.
-
-| MCP | Port | Status | Tools |
-| --- | ---- | ------ | ----- |
-| context7 | :7008 | ✅ Running | 2 |
-| qdrant-mcp (4 named servers x find/store) | :7020 | ✅ Running | 8 |
-| memory (singleton — shared by both gateways to prevent write races) | :7040 | ✅ Running | 8 |
-| kapture-server (WebSocket bridge for Chrome extension) | :61822 (WS) | ✅ Running | — |
-| playwright | :7007 | ✅ Running | 15+ |
-| browser-use | :7011 | ✅ Running | 10+ |
-| hass-mcp | :7010 | ⬚ Available | 5+ |
+Each has its own `mcps/<name>/docker-compose.yml`. Most are on the `ai-shared` network. The ones that render or read untrusted content stay off it, for the reason in [mcpx, Security](mcps/mcpx/readme.md#security). [MCP Servers](#mcp-servers) lists them, and [Ports](#ports) says where they listen.
 
 ### Host bridges (launchd LaunchAgents, not containers)
 
@@ -264,24 +258,17 @@ mounted into a gateway container shared by every consumer. Managed with
 `mcps/<name>/manage.sh` (the `docker compose` equivalent; see the Rosetta table
 in `mcps/fantastical/readme.md`), **not** `docker`.
 
-Both are **this machine only**: their state lives in this user's home directory.
+They belong to **one machine**: their state lives in its user's home directory.
 
-| Bridge | Port | Status | Tools | Why host-side |
-| ------ | ---- | ------ | ----- | ------------- |
-| [fantastical](mcps/fantastical/readme.md) | 127.0.0.1:7013 | ✅ Running | 7 | the helper needs GUI-session TCC (calendar access) |
-| [amazon-orders](mcps/amazon-orders/readme.md) | :7014 | ✅ Running | 13 (11 via mcpx) | browser sign-in needs a display; session jar stays in `~/.config` |
+| Bridge | Port | Why host-side |
+| ------ | ---- | ------------- |
+| [fantastical](mcps/fantastical/readme.md) | 127.0.0.1:7013 | the helper needs GUI-session TCC (calendar access) |
+| [amazon-orders](mcps/amazon-orders/readme.md) | :7014 | browser sign-in needs a display; session jar stays in `~/.config` |
+| [playwright-chrome](mcps/playwright-chrome/README.md) | 127.0.0.1:7017 | drives the Chrome you use every day |
 
 `/healthz` and `/status` on these are **not** liveness signals: supergateway's
 `/healthz` returns `ok` unconditionally, and mcp-proxy's `/status` only proves the
 proxy is up. Use `manage.sh test`, which makes a real MCP request.
-
-### Platform Services
-
-| Service | Compose Path | Status | Ports |
-| ------- | ------------ | ------ | ----- |
-| Watchtower (label-based auto image updates) | `platform/watchtower/` | ✅ Running | — |
-| Langfuse (LLM observability, prompts, evals) | `platform/langfuse/` | ⬚ Available | :3100 (UI), :3101 (MCP auth proxy) |
-| Observability (Prometheus, Grafana, Jaeger, OTel Collector) | `platform/observability/` | ✅ Running | :9090, :3000, :16686 |
 
 ## Network Architecture
 
@@ -289,7 +276,7 @@ proxy is up. Use `manage.sh test`, which makes a real MCP request.
 
 | Network | Type | Purpose | Services |
 | ------- | ---- | ------- | -------- |
-| `ai-shared` | External | Hub network for all shared MCPs, backing services, and observability | Both gateways, all standalone MCPs, qdrant, watchtower, langfuse (web/worker/proxy), observability stack |
+| `ai-shared` | External | Hub network for all shared MCPs, backing services, and observability | Both gateways, most standalone MCPs, qdrant, watchtower, langfuse (web/worker/proxy), observability stack |
 | `agentgateway_default` | Stack-private | Isolates agentgateway's stdio-proxy from DNS collisions | agentgateway, nginx-proxy, stdio-proxy, mcp-status |
 | `mcpx_default` | Stack-private | Isolates mcpx's stdio-proxy from DNS collisions | mcpx, nginx-ssl, stdio-proxy, mcp-status |
 | `context-lens_default` | Implicit | Context Lens + mitmproxy internal communication | context-lens, mitmproxy |
@@ -341,6 +328,7 @@ ai-infrastructure/
 │   ├── playwright-chrome/ # Bridge to your everyday Chrome (host)
 │   ├── qdrant-mcp/    # Qdrant semantic search (mcp-proxy + mcp-server-qdrant)
 │   ├── sequential-thinking/ # Chain of thought reasoning
+│   ├── shopping/      # Product search and prices
 │   ├── slack-mcp/     # Agents' Slack workspace
 │   ├── sonarqube/     # SonarCloud issues and quality gates
 │   └── stdio-proxy/   # stdio→SSE bridge
@@ -359,8 +347,8 @@ ai-infrastructure/
 
 | Gateway | Description | Status |
 | ------- | ----------- | ------ |
-| [agentgateway](gateways/agentgateway/readme.md) | Linux Foundation MCP gateway — routes to 10+ backends, stateless SSE, CORS, OTLP traces | ✅ Running |
 | [mcpx](mcps/mcpx/) | Lunar.dev MCP gateway — tool grouping, per-consumer auth/RBAC, control plane UI | ✅ Running |
+| [agentgateway](gateways/agentgateway/readme.md) | Linux Foundation MCP gateway — stateless SSE, CORS, OTLP traces. No client uses it | ⬚ Available |
 
 ### MCP Servers
 
@@ -372,19 +360,21 @@ Standalone MCPs run as their own containers on `ai-shared`. stdio MCPs run insid
 | [qdrant-mcp](mcps/qdrant-mcp/README.md) | Standalone | Vector RAG — multi-collection routing (notes, code, etc. by scope). Includes watcher sidecars for auto-reindex. | ✅ Running | [→](mcps/qdrant-mcp/README.md) |
 | [memory](mcps/memory/readme.md) | Standalone | Knowledge graph (singleton shared by both gateways) | ✅ Running | [→](mcps/memory/readme.md) |
 | [sequential-thinking](mcps/sequential-thinking/readme.md) | stdio | Chain of thought reasoning | ✅ Running | [→](mcps/sequential-thinking/readme.md) |
-| [kapture](mcps/kapture/readme.md) | stdio | Chrome extension bridge | ✅ Running | [→](mcps/kapture/readme.md) |
+| [kapture](mcps/kapture/readme.md) | stdio | Chrome extension bridge | ⬚ Available | [→](mcps/kapture/readme.md) |
 | [stdio-proxy](mcps/stdio-proxy/readme.md) | Template | stdio→SSE bridge (included by gateway stacks) | ✅ Running | [→](mcps/stdio-proxy/readme.md) |
 | [playwright](mcps/playwright/readme.md) | Standalone | Browser automation | ✅ Running | [→](mcps/playwright/readme.md) |
-| [browser-use](mcps/browser-use/readme.md) | Standalone | AI browser automation | ✅ Running | [→](mcps/browser-use/readme.md) |
-| [hass-mcp](mcps/hass-mcp/readme.md) | Standalone | Home Assistant | ⬚ Available | [→](mcps/hass-mcp/readme.md) |
+| [browser-use](mcps/browser-use/readme.md) | Standalone | AI browser automation. Turned off in mcpx | ✅ Running | [→](mcps/browser-use/readme.md) |
+| [hass-mcp](mcps/hass-mcp/readme.md) | stdio | Home Assistant. Can run as its own container too | ✅ Running | [→](mcps/hass-mcp/readme.md) |
 | [amazon-orders](mcps/amazon-orders/readme.md) | Host bridge | Amazon order history, tracking, invoices, transactions. `find_charge` resolves a card charge to its order and items. | ✅ Running | [→](mcps/amazon-orders/readme.md) |
 | [fantastical](mcps/fantastical/readme.md) | Host bridge | Calendar | ✅ Running | [→](mcps/fantastical/readme.md) |
 | [flair-mcp](mcps/flair-mcp/readme.md) | Standalone | Flair smart vents and schedules | ✅ Running | [→](mcps/flair-mcp/readme.md) |
 | [neko](mcps/neko/README.md) | Standalone | Signed-in browser (`playwright-personal`) and its downloads (`downloads-personal`) | ✅ Running | [→](mcps/neko/README.md) |
 | [paperless](mcps/paperless/readme.md) | Standalone | Document archive, read-only through mcpx | ✅ Running | [→](mcps/paperless/readme.md) |
 | [playwright-chrome](mcps/playwright-chrome/README.md) | Host bridge | Your everyday Chrome | ✅ Running | [→](mcps/playwright-chrome/README.md) |
+| [shopping](mcps/shopping/readme.md) | Standalone | Finds and prices products from several stores. It can't pay | ✅ Running | [→](mcps/shopping/readme.md) |
+| monarch-money | Standalone | Personal finance, read-only through mcpx. Its compose file is in a private repository | ✅ Running | — |
 | [slack-mcp](mcps/slack-mcp/readme.md) | Standalone | Agents' Slack workspace | ✅ Running | [→](mcps/slack-mcp/readme.md) |
-| [adb-mcp](mcps/adb-mcp/readme.md) | Standalone | Adobe Photoshop | ⬚ Available | [→](mcps/adb-mcp/readme.md) |
+| [adb-mcp](mcps/adb-mcp/readme.md) | Standalone | Adobe Photoshop | ✅ Running | [→](mcps/adb-mcp/readme.md) |
 | [sonarqube](mcps/sonarqube/) | Standalone | SonarCloud issues and quality gates | ⬚ Available | [compose file](mcps/sonarqube/docker-compose.yml) |
 
 ### Platform Services
@@ -418,28 +408,35 @@ These are NOT part of the Compose stack — they install on the host directly (C
 
 ## Quick Start
 
-### 1. Create shared Docker network
+Needs Docker. Steps 1 to 3 end with a working gateway, and the rest adds services to it. Run each block from the root of this repository.
+
+### 1. Create the shared Docker network
 
 ```bash
 docker network create ai-shared
 ```
 
-**Note**: The `ai-shared` network is created by the first stack that defines it. This step is only needed if you want to start stacks in a different order.
-
-### 2. Start mcpx gateway
+### 2. Prepare mcpx
 
 ```bash
 cd mcps/mcpx
-cp .env.example .env   # Edit: set MCP_CONFIG, optionally CUSTOM_CA_CERT
-docker compose up -d
+cp .env.example .env
+echo 'MCP_CONFIG=./mcp.json' >> .env
+mkdir -p secrets
+(umask 077; echo "AUTH_KEY=$(openssl rand -hex 32)" > secrets/mcpx-auth.env)
+touch ../stdio-proxy/.env     # secrets of the stdio servers, such as HA_TOKEN
 ```
 
-### 3. Start agentgateway
+Every client sends `AUTH_KEY`. To share one key between machines, put that one in the file instead. [Security](mcps/mcpx/readme.md#security) says what it protects.
+
+### 3. Start mcpx and check it
 
 ```bash
-cd gateways/agentgateway
-docker compose up -d
+docker compose -f mcps/mcpx/docker-compose.yml up -d
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9000/mcp
 ```
+
+`401` means that the gateway is up and asks for the key. Then [connect a client](clients/readme.md) and list its tools. A server that isn't running has no tools there yet. If they are still missing after you start it, run `docker restart mcpx`.
 
 ### 4. Start Qdrant + semantic search MCP
 
@@ -447,11 +444,13 @@ docker compose up -d
 cd mcps/qdrant-mcp
 # What this machine embeds on
 echo 'INDEXER_ACCEL=<cpu, nvidia or intel>' >> .env
-# Set vault + repos paths from local config (used by watcher sidecars)
-export VAULT_PATH="$(~/ai/skills/obsidian-notes/scripts/vault.sh --default)"
-export REPOS_BASE="$(yq '.repos.base_path' ~/ai/local.yaml)"
+# What the watcher sidecars index
+export VAULT_PATH="<folder of your Obsidian vault>"
+export REPOS_BASE="<folder that holds your repositories>"
 docker compose up -d --build
 ```
+
+Where the [ai toolkit](https://github.com/bobthearsonist/ai) is set up, `yq '.repos.base_path' ~/AI/local.yaml` prints the second path. The first comes from `~/AI/skills/obsidian-notes/scripts/vault.sh --default`, if the machine takes the `obsidian-notes` skill from [ai-catalogue](https://github.com/bobthearsonist/ai-catalogue).
 
 Brings up: `qdrant` (vector DB) + `qdrant-mcp` (MCP proxy) + watcher sidecars (`obsidian-watcher`, optional `repo-watcher-*` per scope) for auto-reindex. See [qdrant-mcp README](mcps/qdrant-mcp/README.md) for multi-collection routing and watcher configuration.
 
@@ -493,9 +492,7 @@ docker compose up -d
 
 | Service | URL |
 | ------- | --- |
-| agentgateway MCP | `http://localhost:3847/mcp` |
-| agentgateway Admin UI | `http://localhost:15001/ui` |
-| mcpx MCP | `http://localhost:9000/mcp` |
+| mcpx MCP | `http://127.0.0.1:9000/mcp` |
 | mcpx Control Plane | `http://127.0.0.1:15173/dashboard` (off by default: [mcpx readme](mcps/mcpx/readme.md)) |
 | Context Lens | `http://localhost:4041` |
 | Grafana | `http://localhost:3000` (admin/admin) |
@@ -503,7 +500,20 @@ docker compose up -d
 
 ### 10. Configure your AI client
 
-See [clients/](clients/) for configuration examples for each AI client.
+See [Client Configuration](clients/readme.md) for the entry of each client.
+
+## Deploy a Merged Change
+
+**A merge changes nothing that runs.** Services load their files from this checkout, and only when their container is created or started.
+
+1. Update the checkout: `git fetch`, then `git merge --ff-only origin/main`. If Git refuses because of uncommitted edits, find out whose they are. Don't stash or discard them.
+2. Find the changed stacks: compare the changed folders with `docker compose ls`, which lists the files that each running stack loads.
+3. Recreate each one from its folder with `docker compose up -d --build`, and the same `-f` files that `docker compose ls` lists. For a host bridge, use its `manage.sh`.
+4. Restart a container whose mounted config file changed, because `up` doesn't notice that. For the gateway, that is `mcpx` after a change to `mcp.json` or `app.yaml`, and `mcpx-ssl-proxy` after one to `nginx.conf`.
+5. Restart `mcpx` if the readme of the changed service asks for it. This cuts off every client for a moment, so do it once and last.
+6. Check with a real request, such as a tool call from a client. A running container isn't proof.
+
+Agents do this with the [`live-deploy`](https://github.com/bobthearsonist/ai-catalogue/blob/main/skills/live-deploy/SKILL.md) skill.
 
 ## Ports
 
@@ -516,7 +526,7 @@ Single sorted reference. `Stack` is the compose project the port belongs to; int
 | 3100 | Prometheus | mcpx | mcpx | Metrics (remapped from container :3000) — **conflicts with Langfuse :3100** |
 | 3101 | HTTP | langfuse-mcp-proxy | langfuse | MCP auth proxy for agentgateway |
 | 3443 | HTTPS | nginx-proxy | agentgateway | TLS-wrapped MCP + SSE |
-| 3847 | HTTP/MCP | agentgateway | agentgateway | **Main MCP endpoint** |
+| 3847 | HTTP/MCP | agentgateway | agentgateway | MCP endpoint; no client uses it |
 | 4040 | HTTP | context-lens | context-lens | Reverse proxy (clients set `ANTHROPIC_BASE_URL`) |
 | 4041 | HTTP | context-lens | context-lens | Web UI + ingest API |
 | 4317 | gRPC | OTel Collector | observability | OTLP (internal, Docker network) |
@@ -539,6 +549,7 @@ Single sorted reference. `Stack` is the compose project the port belongs to; int
 | 7019 | HTTP/MCP | slack-mcp | shared MCP | Agents' Slack workspace; **internal only** |
 | 7020 | HTTP | qdrant-mcp | qdrant-mcp | Semantic search MCP |
 | 7021 | HTTP/MCP | downloads-personal | neko | Files the signed-in browser downloaded (loopback) |
+| 7022 | HTTP/MCP | shopping | shopping | Product search and prices (loopback) |
 | 7030 | HTTP | stdio-proxy | per-gateway | **Internal only** — stdio→SSE bridge inside each gateway stack |
 | 7040 | HTTP | memory | shared MCP | Knowledge graph MCP (singleton) |
 | 8889 | Prometheus | OTel Collector | observability | Span metrics (internal) |
@@ -555,7 +566,7 @@ Single sorted reference. `Stack` is the compose project the port belongs to; int
 | 15443 | HTTPS | nginx-proxy | agentgateway | TLS-wrapped Admin UI |
 | 16686 | HTTP | Jaeger | observability | Trace visualization UI |
 | 18080 | HTTP | mitmproxy | context-lens | HTTPS forward proxy (Copilot, Codex, etc.); `MITMPROXY_PORT` |
-| 61822 | WebSocket | kapture-server | shared MCP | Chrome-extension bridge (standalone container; previously served by mcpx nginx-ssl) |
+| 61822 | WebSocket | kapture-server | shared MCP | Chrome-extension bridge (standalone container) |
 
 ## Observability
 
@@ -571,7 +582,7 @@ The observability stack provides metrics, tracing, and visualization:
 | Langfuse | [:3100](http://localhost:3100) | LLM observability & prompts |
 | OpenTelemetry Collector | :4317/:4318 (internal) | Trace processing & span metrics |
 
-**Trace Flow:**
+**Trace flow.** Only agentgateway sends MCP traces and metrics, so there are none while it is stopped:
 
 ```text
 agentgateway → OTel Collector → Jaeger (traces)

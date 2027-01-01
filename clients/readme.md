@@ -1,11 +1,8 @@
 # Client Configuration
 
-Configuration for connecting AI clients to the MCP infrastructure.
+How each AI client connects to the MCP servers behind [mcpx](../mcps/mcpx/readme.md), the gateway.
 
-## Shared Workspace Hooks
-
-The Graphify reminder hooks moved to the public `ai` repo as the
-[graphify-reminders plugin](https://github.com/bobthearsonist/ai/blob/main/plugins/graphify-reminders/README.md).
+Instructions, skills, agents, plugins and permission rules come from the `ai` repository. Its [Client setup](https://github.com/bobthearsonist/ai/blob/main/docs/client-support.md) comes first.
 
 ## MCP Config File Locations
 
@@ -30,17 +27,6 @@ There are two ways clients connect to MCP servers:
 All MCPs behind a single endpoint with auth, RBAC, and metrics. The gateway in use is [mcpx](../mcps/mcpx/readme.md); [agentgateway](../gateways/agentgateway/readme.md) also exists, but no client uses it.
 
 **Endpoint:** `http://127.0.0.1:9000/mcp` (or `https://localhost:9443/mcp` for TLS). Every request needs a consumer tag and the API key, as in the native entries below. Prefer those.
-
-For agentgateway (`http://localhost:3847/mcp`), clients can bridge stdio to HTTP with `mcp-remote`:
-
-```json
-{
-  "command": "npx",
-  "args": ["--prefer-online", "-y", "mcp-remote", "http://localhost:3847/mcp", "--header", "x-client-id: your-client-name"]
-}
-```
-
-> **Note:** Claude Desktop on Windows requires `npx.cmd` instead of `npx`.
 
 #### Claude Code (native HTTP)
 
@@ -114,8 +100,11 @@ Quit Goose Desktop before editing `config.yaml` by hand: it writes its in-memory
 `claude_desktop_config.json` only starts local commands; it skips any entry with a URL and no command, and remote Connectors run from Anthropic's servers, which cannot reach `127.0.0.1`. Claude Desktop therefore reaches mcpx through [`claude-desktop/mcpx-bridge`](claude-desktop/mcpx-bridge), which runs a pinned `mcp-remote` with the key in a header file:
 
 ```bash
+mkdir -p ~/.local/bin
 ln -s ~/Repositories/ai-infrastructure/clients/claude-desktop/mcpx-bridge ~/.local/bin/mcpx-bridge
 ```
+
+Claude Desktop's entry:
 
 ```json
 "mcpx": {
@@ -124,11 +113,22 @@ ln -s ~/Repositories/ai-infrastructure/clients/claude-desktop/mcpx-bridge ~/.loc
 }
 ```
 
-Muse Code uses the same bridge with its own consumer tag, `"args": ["muse"]`, which selects the `muse` consumer in `mcps/mcpx/app.yaml`. Agents that own one area use it too, with an `area-<name>` tag. Without the link above, a session that runs as such an agent has no gateway tools at all.
+Muse Code uses the same bridge with its own consumer tag, `"args": ["muse"]`, which selects the `muse` consumer in `mcps/mcpx/app.yaml`.
 
 The bridge reads `AUTH_KEY` from `mcps/mcpx/secrets/mcpx-auth.env`, writes it to `~/.config/mcpx/mcpx-auth.headers` (mode 0600) and passes that file with `--header-file`. Never pass the key with `--header`: process arguments are readable by every local user through `ps`, and `mcp-remote` does not expand `${VAR}` in `--header` values.
 
 `mcp-remote` gives up after two reconnect attempts, so after an mcpx restart Claude Desktop has no mcpx tools until it is quit and reopened.
+
+#### Area agents (stdio bridge)
+
+An area agent owns one area, such as the home or the finances, and sees only the tools of that area. It doesn't use the entry of the client it runs in. Its agent file opens a connection of its own through `mcpx-bridge`, with an `area-<name>` tag, and its tool list hides the client's usual connection.
+
+On a machine that runs area agents:
+
+1. Create the `~/.local/bin/mcpx-bridge` link [above](#claude-desktop-stdio-bridge), even without Claude Desktop. Without it, a session that runs as an area agent has no gateway tools at all.
+2. Check that `mcps/mcpx/app.yaml` has a profile for each tag. A tag without one gets the default tools instead of the area's.
+
+[mcpx, Consumers](../mcps/mcpx/readme.md#consumers) explains the profiles.
 
 #### Rotating the mcpx key
 
@@ -147,7 +147,7 @@ Clients connect directly to individual MCP SSE endpoints. Used for MCPs that exp
 ```json
 {
   "command": "npx",
-  "args": ["--prefer-online", "-y", "mcp-remote", "http://localhost:7020/servers/qdrant-work/sse"]
+  "args": ["--prefer-online", "-y", "mcp-remote", "http://localhost:7020/servers/qdrant-notes-work/sse"]
 }
 ```
 
@@ -156,44 +156,13 @@ OpenCode supports SSE natively without `mcp-remote`:
 ```json
 {
   "type": "remote",
-  "url": "http://localhost:7020/servers/qdrant-work/sse",
+  "url": "http://localhost:7020/servers/qdrant-notes-work/sse",
   "enabled": true
 }
 ```
-
-### Client Identification
-
-When using agentgateway, include an `x-client-id` header for tracking:
-
-| Client | Header Value |
-|--------|-------------|
-| VS Code Copilot | `x-client-id: vscode-copilot` |
-| Claude Desktop | `x-client-id: claude-desktop` |
-| OpenCode | `x-client-id: opencode` |
-| Cline | `x-client-id: cline` |
-| Kilo Code | `x-client-id: kilocode` |
-| Goose | `x-client-id: goose` |
 
 ## LLM Proxy (Context Lens)
 
 [Context Lens](../platform/context-lens/README.md) intercepts LLM API traffic for context window analysis. Clients that call the Anthropic API directly (Claude Code) are routed through the proxy via `ANTHROPIC_BASE_URL`. Clients using gateway providers (OpenCode via `github-copilot/`) are unaffected.
 
 See the [Context Lens README](../platform/context-lens/README.md#client-configuration) for setup and troubleshooting.
-
-## Symlinks
-
-Symlink client config files into this directory for version control. Use `ln -s` (macOS/Linux) or `mklink` (Windows, elevated).
-
-| Source (actual config) | Target (this repo) |
-|------------------------|--------------------|
-| `{APPDATA}/Code/User/mcp.json` | `copilot/vscode-user.json` |
-| `{APPDATA}/Claude/claude_desktop_config.json` | `claude/claude_desktop_config.json` |
-| `{APPDATA}/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | `cline/mcp_settings.json` |
-| `{APPDATA}/Code/User/globalStorage/kilocode.kilo-code/settings/mcp_settings.json` | `kilocode/mcp_settings.json` |
-| `~/.config/goose/config.yaml` | `goose/config.yaml` |
-
-`{APPDATA}` = `%APPDATA%` on Windows, `~/Library/Application Support` on macOS.
-
-## User Instructions, Agents, and Skills
-
-Instructions, agents and skills are shared across clients from the [ai repository](https://github.com/bobthearsonist/ai). Its [client support guide](https://github.com/bobthearsonist/ai/blob/main/docs/client-support.md) covers which client loads what from it, and the settings that wire each client up.
