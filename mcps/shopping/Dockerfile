@@ -17,7 +17,9 @@ RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # RockAuto is an unofficial scraper without a license file, so its source is fetched here and
 # never copied into this public repository. For the same reason, never push the built image to a
-# public registry.
+# public registry. Renovate (renovate.json) watches the branch named below; keep packageName
+# pointing at the repository fetched here.
+# renovate: packageName=https://github.com/BrianLeishman/rockauto-mcp branch=master
 ARG ROCKAUTO_MCP_COMMIT=f41c2bf97a527d567beba6545e71ecaf7f935414
 WORKDIR /opt/shopping/rockauto
 RUN git init -q . \
